@@ -881,9 +881,10 @@ Nakon prve prijave: Postavke → upisati ime i promijeniti lozinku.</pre>
         <p style="margin-top:12px"><a class="btn sec" href="#/lozinka">Promijeni lozinku</a> <button class="sec" id="out">Odjava</button></p></div>
       <div class="card"><h2>Vrste ispitivanja</h2><p class="muted small">Nude se kao izbor kod upisa ispitivanja.
         <b>Sakrij</b> — vrsta se više ne nudi, ali ostaje u filtru popisa. <b>Obriši</b> — vrsta nestaje s popisa.
-        Ni jedno ni drugo ne mijenja povijest kondenzatora: već upisana ispitivanja ostaju zapisana.</p>
+        Ni jedno ni drugo ne mijenja povijest kondenzatora: već upisana ispitivanja ostaju zapisana.
+        <b>Uredi</b> — promjena naziva (po želji i u dosadašnjim upisima).</p>
         <table class="ttypes">${tests.map((t) => `<tr class="${t.active ? "" : "off"}"><td>${h(t.name)}${t.active ? "" : ' <span class="pill no">skriveno</span>'}</td>
-          <td class="nw" style="width:1%"><button class="sec" data-t="${t.id}" data-a="${t.active ? 0 : 1}">${t.active ? "Sakrij" : "Ponovno prikaži"}</button>
+          <td class="nw" style="width:1%"><button class="sec" data-ed="${t.id}" data-n="${h(t.name)}">✏️ Uredi</button><button class="sec" data-t="${t.id}" data-a="${t.active ? 0 : 1}">${t.active ? "Sakrij" : "Ponovno prikaži"}</button>
           <button class="danger" data-del="${t.id}" data-n="${h(t.name)}" title="Obriši">🗑 Obriši</button></td></tr>`).join("") || `<tr><td class="muted">Nema vrsta ispitivanja.</td></tr>`}</table>
         <form id="fAdd" style="margin-top:10px"><div class="row"><input name="name" placeholder="Nova vrsta ispitivanja" required><button class="u">Dodaj</button></div></form></div>
       <div class="card"><h2>Sigurnosna kopija</h2><p class="muted small">Preuzmite sve podatke (kondenzatori, projekti, povijest) u Excel i spremite u OneDrive mapu — preporuka jednom tjedno.</p>
@@ -893,6 +894,27 @@ Nakon prve prijave: Postavke → upisati ime i promijeniti lozinku.</pre>
     onSubmit($("#fName"), async (fd) => { await API.setName(fd.get("name").trim()); flash("Ime spremljeno."); viewSettings().catch(showError); });
     onSubmit($("#fAdd"), async (fd) => { await API.addTestType(fd.get("name").trim()); viewSettings().catch(showError); });
     $$("button[data-t]").forEach((b) => (b.onclick = async () => { await API.setTestType(Number(b.dataset.t), b.dataset.a === "1"); viewSettings().catch(showError); }));
+    $$("button[data-ed]").forEach((b) => (b.onclick = async () => {
+      try {
+        const id = Number(b.dataset.ed), name = b.dataset.n, n = await API.testUsage(name);
+        const tr = b.closest("tr");
+        tr.innerHTML = `<td colspan="2"><form class="ttedit"><label>Naziv ispitivanja</label><input name="name" value="${h(name)}" required maxlength="100">
+          ${n ? `<label class="chk"><input type="checkbox" name="hist" checked> Promijeni naziv i u dosadašnjim upisima u povijesti kondenzatora (${n})</label>` : ""}
+          <div class="row" style="margin-top:8px"><button type="button" class="sec" data-cancel>Odustani</button><button>Spremi</button></div></form></td>`;
+        const f = $("form", tr), inp = $("input[name=name]", f);
+        inp.focus(); inp.select();
+        $("[data-cancel]", f).onclick = () => viewSettings().catch(showError);
+        onSubmit(f, async (fd) => {
+          const nn = fd.get("name").trim().replace(/\s+/g, " ");
+          if (!nn) throw new Error("Upišite naziv.");
+          if (nn === name) return viewSettings().catch(showError);
+          if (tests.some((t) => t.id !== id && t.name.toLowerCase() === nn.toLowerCase())) throw new Error(`Vrsta „${nn}” već postoji.`);
+          await API.renameTestType(id, name, nn, !!fd.get("hist"));
+          flash(`Preimenovano: ${name} → ${nn}${fd.get("hist") ? ` (i u ${n} upisa u povijesti)` : ""}.`);
+          viewSettings().catch(showError);
+        });
+      } catch (err) { showError(err); }
+    }));
     $$("button[data-del]").forEach((b) => (b.onclick = async () => {
       try {
         const name = b.dataset.n, n = await API.testUsage(name);

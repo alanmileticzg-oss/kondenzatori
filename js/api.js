@@ -223,6 +223,11 @@
     async setTestType(id, active) {
       ok(await sb.from("test_types").update({ active }).eq("id", id));
     },
+    // preimenovanje vrste ispitivanja; po želji i u dosadašnjim upisima (povijest čuva naziv kao tekst)
+    async renameTestType(id, oldName, newName, inHistory) {
+      ok(await sb.from("test_types").update({ name: newName }).eq("id", id));
+      if (inHistory) ok(await sb.from("events").update({ test_type: newName }).eq("kind", "pokus").eq("test_type", oldName));
+    },
     // brisanje vrste ispitivanja; povijest kondenzatora čuva naziv kao tekst pa ostaje netaknuta
     async deleteTestType(id) {
       ok(await sb.from("test_types").delete().eq("id", id));
