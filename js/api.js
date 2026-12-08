@@ -223,6 +223,15 @@
     async setTestType(id, active) {
       ok(await sb.from("test_types").update({ active }).eq("id", id));
     },
+    // brisanje vrste ispitivanja; povijest kondenzatora čuva naziv kao tekst pa ostaje netaknuta
+    async deleteTestType(id) {
+      ok(await sb.from("test_types").delete().eq("id", id));
+    },
+    async testUsage(name) {
+      const r = await sb.from("events").select("id", { count: "exact", head: true }).eq("kind", "pokus").eq("test_type", name);
+      if (r.error) throw new Error(r.error.message);
+      return r.count || 0;
+    },
 
     // ---------------- očitavanje pločice (Edge funkcija "ocr")
     async ocr(images) {
