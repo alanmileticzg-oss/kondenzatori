@@ -50,7 +50,8 @@ details summary{cursor:pointer;font-weight:600;color:var(--acc)}
 .upl small{display:block;color:var(--mut);margin-top:4px}
 header .hsearch{flex:0 1 240px;margin:0}header .hsearch input{padding:6px 10px;border:0;border-radius:6px;font-size:14px}
 ul.results{list-style:none;margin:0;padding:0}ul.results li{padding:9px 0;border-bottom:1px solid var(--line)}ul.results li:last-child{border-bottom:0}
-ul.results .sn{margin-left:6px}table.ttypes button{padding:6px 10px;font-size:13px;margin-left:4px}table.ttypes tr.off td:first-child{color:var(--mut)}
+ul.results .sn{margin-left:6px}table.ttypes button{padding:6px 10px;font-size:13px;margin-left:4px}table.ttypes tr.off td:first-child{color:var(--mut)}table.ttypes form .row button{margin-left:0}@media(max-width:640px){table.ttypes tr{display:block;border-bottom:1px solid var(--line);padding:6px 0}table.ttypes td{display:block;width:auto!important;border:0;padding:4px 0;white-space:normal}table.ttypes button{margin:4px 6px 0 0}}
+label.chk{display:flex;gap:8px;align-items:flex-start;color:var(--ink)}label.chk input{width:auto;margin-top:3px}
 mark{background:#fde68a;color:inherit;border-radius:2px;padding:0 1px}
 @media(max-width:640px){main{padding:10px}.hide-m{display:none}h1{font-size:20px}header{gap:8px 14px}header .hsearch{order:9;flex:1 1 100%}}
 @media print{header,.noprint{display:none!important}body{background:#fff}main{padding:0;max-width:none}}
