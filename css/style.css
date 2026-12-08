@@ -48,7 +48,10 @@ tr:hover td{background:#f8fafd}
 .choice label:has(input:checked){border-color:var(--acc);background:var(--acc2)}
 details summary{cursor:pointer;font-weight:600;color:var(--acc)}
 .upl small{display:block;color:var(--mut);margin-top:4px}
-@media(max-width:640px){main{padding:10px}.hide-m{display:none}h1{font-size:20px}}
+header .hsearch{flex:0 1 240px;margin:0}header .hsearch input{padding:6px 10px;border:0;border-radius:6px;font-size:14px}
+ul.results{list-style:none;margin:0;padding:0}ul.results li{padding:9px 0;border-bottom:1px solid var(--line)}ul.results li:last-child{border-bottom:0}
+ul.results .sn{margin-left:6px}mark{background:#fde68a;color:inherit;border-radius:2px;padding:0 1px}
+@media(max-width:640px){main{padding:10px}.hide-m{display:none}h1{font-size:20px}header{gap:8px 14px}header .hsearch{order:9;flex:1 1 100%}}
 @media print{header,.noprint{display:none!important}body{background:#fff}main{padding:0;max-width:none}}
 .choice.two{grid-template-columns:1fr 1fr}.choice.two label{font-size:15px;padding:11px}
 .ocrbox{margin-top:10px;padding:10px;border:1px solid var(--line);border-radius:8px;background:#fafbfc}
