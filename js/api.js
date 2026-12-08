@@ -19,6 +19,8 @@
   }) : null;
 
   const BUCKET = "slike";
+  // stupci po kojima tražilica traži kondenzatore
+  const CAP_TXT = ["code", "serial_no", "manufacturer", "cap_type", "extra", "project_name", "location", "cap_text", "volt_text", "tests"];
   let me = null;
   let admin = false;
   async function loadAdmin() {
@@ -125,11 +127,18 @@
       if (f.umin != null) q = q.gte("voltage_v", f.umin);
       if (f.umax != null) q = q.lte("voltage_v", f.umax);
       if (f.test) q = q.ilike("tests", `%${f.test}%`);
-      if (f.q) {
-        const s = f.q.replace(/[,()%]/g, " ").trim();
-        q = q.or(["code", "manufacturer", "cap_type", "serial_no", "extra", "project_name", "location"]
-          .map((c) => `${c}.ilike.%${s}%`).join(","));
-      }
+      if (f.q) q = API.textFilter(q, f.q, f.noCode ? CAP_TXT.filter((c) => c !== "code") : CAP_TXT);
+      return ok(await q);
+    },
+    // tražilica: svaka upisana riječ mora se pojaviti u barem jednom od stupaca
+    textFilter(q, text, cols) {
+      const words = String(text).replace(/[,()%*\\"]/g, " ").trim().split(/\s+/).filter(Boolean).slice(0, 6);
+      for (const w of words) q = q.or(cols.map((c) => `${c}.ilike.%${w}%`).join(","));
+      return q;
+    },
+    async searchProjects(text) {
+      let q = sb.from("projects_v").select("*").order("created_at", { ascending: false }).limit(30);
+      q = API.textFilter(q, text, ["name", "client", "order_no", "notes"]);
       return ok(await q);
     },
     async unusedLabels() {

@@ -102,8 +102,11 @@
     document.body.className = "";
     app.innerHTML = `<header><a class="brand" href="#/">⚡ ${h(K.NAZIV || "Kondenzatori")}</a>
       ${nav.map(([u, t]) => `<a href="${u}" class="${(r || "#/") === u ? "nav-on" : ""}${u === "#/postavke" || u === "#/korisnici" ? " hide-m" : ""}">${t}</a>`).join("")}
+      <form class="hsearch" id="hsearch" role="search"><input name="q" type="search" placeholder="🔍 Traži: S/N, kod, proizvođač…" aria-label="Traži kondenzator" value="${r === "#/trazi" ? h(params().get("q") || "") : ""}"></form>
       <a class="who" href="#/postavke">${h(me ? me.name : "")}</a></header>
       <main class="${narrow ? "narrow" : ""}">${f ? `<div class="flash ${h(f[0])}">${h(f[1])}</div>` : ""}${html}</main>`;
+    const hs = $("#hsearch");
+    if (hs) hs.onsubmit = (e) => { e.preventDefault(); const q = hs.q.value.trim(); if (q) go("#/trazi?q=" + encodeURIComponent(q)); };
     window.scrollTo(0, 0);
   }
 
@@ -159,18 +162,57 @@
     const ev = await API.recentEvents(15);
     page(`<div class="card"><h1>Skeniranje</h1>
       <p class="muted">Usmjerite kameru mobitela na QR kod na kondenzatoru — stranica kondenzatora otvara se sama.
-      Ako kod nije čitljiv, upišite broj:</p>
-      <form id="f"><div class="row"><input name="q" placeholder="npr. K00012 ili 12" autocapitalize="characters"><button class="u">Otvori</button></div></form></div>
+      Ako QR kod nije čitljiv ili ga nemate, upišite broj koda, serijski broj, proizvođača, tip ili projekt:</p>
+      <form id="f"><div class="row"><input name="q" type="search" placeholder="npr. K00012, 12 ili serijski broj" autocapitalize="characters"><button class="u">Traži</button></div></form></div>
       <div class="card"><h2>Zadnji unosi</h2><ul class="timeline">
       ${ev.map((e) => `<li><a class="code" href="#/k/${h(e.code)}">${h(e.code)}</a> · ${h(EVENT_KIND[e.kind])}${e.test_type ? `: <b>${h(e.test_type)}</b>` : ""}
         <div class="t">${fmtTs(e.ts)} · ${h(e.project_name || "")} · ${h(e.user_name || "")}</div></li>`).join("") || `<li class="muted">Još nema unosa.</li>`}
       </ul></div>`, true);
     $("#f").onsubmit = (e) => {
       e.preventDefault();
-      let q = e.target.q.value.trim().toUpperCase();
-      if (/^\d+$/.test(q)) q = "K" + q.padStart(5, "0");
-      if (q) go("#/k/" + q);
+      const q = e.target.q.value.trim();
+      if (q) go("#/trazi?q=" + encodeURIComponent(q));
     };
+  }
+
+  // ------------------------------------------------------------------ tražilica (kod, serijski broj, proizvođač, projekt…)
+  const asCode = (q) => { const m = q.trim().toUpperCase().match(/^K?(\d{1,5})$/); return m ? "K" + m[1].padStart(5, "0") : null; };
+  const mark = (v, words) => {
+    const ws = words.filter(Boolean).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+    const txt = String(v == null ? "" : v);
+    if (!ws.length) return h(txt);
+    const re = new RegExp(ws.join("|"), "gi");
+    let out = "", last = 0, m;
+    while ((m = re.exec(txt))) { if (!m[0]) { re.lastIndex++; continue; } out += h(txt.slice(last, m.index)) + "<mark>" + h(m[0]) + "</mark>"; last = m.index + m[0].length; }
+    return out + h(txt.slice(last));
+  };
+  async function viewSearch() {
+    const q = (params().get("q") || "").trim();
+    const form = `<form class="card" id="fs"><h1>Traži kondenzator</h1>
+      <p class="muted small" style="margin-top:0">Upišite serijski broj (ili dio), broj koda, proizvođača, tip, projekt, naručitelja ili lokaciju. Više riječi — moraju se pojaviti sve.</p>
+      <div class="row"><input name="q" type="search" value="${h(q)}" placeholder="npr. 2304-118, K00012, ABB…" autofocus><button class="u">Traži</button></div></form>`;
+    if (!q) { page(form, true); return wireSearch(); }
+    const code = asCode(q), digits = /^\d+$/.test(q);
+    // samo brojke: kod se traži točno (12 → K00012), a u ostalim poljima kao dio teksta
+    const [exact, caps, projs] = await Promise.all([code ? API.cap(code) : null, API.caps({ q, noCode: digits }), API.searchProjects(q)]);
+    const rows = exact ? [exact, ...caps.filter((c) => c.id !== exact.id)] : caps;
+    if (rows.length === 1 && !projs.length) { flash(`Pronađen: ${rows[0].code}`); return go("#/k/" + encodeURIComponent(rows[0].code)); }
+    const words = q.replace(/[,()%*\\"]/g, " ").split(/\s+/).filter(Boolean);
+    const shown = rows.slice(0, 200);
+    page(`${form}
+      <div class="card"><h2>Kondenzatori <span class="muted small">(${rows.length}${rows.length > shown.length ? `, prikazano ${shown.length}` : ""})</span></h2>
+      ${shown.length ? `<ul class="results">${shown.map((c) => `<li><a href="#/k/${h(c.code)}"><span class="code">${mark(c.code, exact && c.id === exact.id ? [c.code] : words)}</span> ${pill(c.status)}
+          ${c.serial_no ? `<span class="sn">S/N: <b>${mark(c.serial_no, words)}</b></span>` : ""}</a>
+          <div class="muted small">${mark([c.manufacturer, c.cap_type].filter(Boolean).join(" "), words)}${c.capacitance_uf != null ? " · " + h(fmtCap(c.capacitance_uf)) : ""}${c.voltage_v != null ? " · " + h(fmtVolt(c.voltage_v)) + " " + h(c.volt_kind || "") : ""}
+          ${c.project_name ? ` · projekt <a href="#/p/${c.project_id}">${mark(c.project_name, words)}</a>` : ""}${c.location ? " · lokacija: " + mark(c.location, words) : ""}</div></li>`).join("")}</ul>`
+        : `<p class="muted">Nijedan kondenzator ne odgovara upitu „${h(q)}”. Provjerite upisano ili upišite samo dio serijskog broja.</p>`}
+      ${rows.length > 1 ? `<p class="small" style="margin-bottom:0"><a href="#/kondenzatori?q=${encodeURIComponent(q)}">Otvori u popisu s filtrima (izvoz, grupni završni korak) →</a></p>` : ""}</div>
+      ${projs.length ? `<div class="card"><h2>Projekti <span class="muted small">(${projs.length})</span></h2><ul class="results">
+        ${projs.map((p) => `<li><a href="#/p/${p.id}"><b>${mark(p.name, words)}</b></a> <span class="muted small">${mark(p.client || "", words)}${p.order_no ? " · " + mark(p.order_no, words) : ""} · ${p.n || 0} kom.</span></li>`).join("")}</ul></div>` : ""}`, true);
+    wireSearch();
+  }
+  function wireSearch() {
+    $("#fs").onsubmit = (e) => { e.preventDefault(); const v = e.target.q.value.trim(); go(v ? "#/trazi?q=" + encodeURIComponent(v) : "#/trazi"); };
   }
 
   // ------------------------------------------------------------------ natpisna pločica (polja)
@@ -870,6 +912,7 @@ Nakon prve prijave: Postavke → upisati ime i promijeniti lozinku.</pre>
       else if (path === "/naljepnice") await viewLabels();
       else if (path === "/ispis") await viewPrint();
       else if (path === "/skeniraj") await viewScan();
+      else if (path === "/trazi") await viewSearch();
       else if (path === "/postavke") await viewSettings();
       else if (path === "/korisnici") await viewUsers();
       else if (path === "/lozinka") viewSetPassword();
