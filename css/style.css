@@ -134,3 +134,4 @@ form.bulk .choice{display:grid;grid-template-columns:repeat(auto-fit,minmax(170p
 .resbtns .rb.pass.on{background:var(--okbg);border-color:var(--ok);color:var(--ok)}
 .resbtns .rb.fail.on{background:#fde2e1;border-color:#b42318;color:#b42318}
 tr.failrow td{background:#fff5f5}
+.evbtns{margin-left:2px}.resbtns .rb.del:hover{border-color:#b42318;color:#b42318}
