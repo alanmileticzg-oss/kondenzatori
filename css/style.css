@@ -124,3 +124,13 @@ td.plan.plan-late{background:#fde2e1;color:#b42318}
 .selc input{width:20px;height:20px;margin:0;cursor:pointer}
 form.bulk{margin-top:14px;border-left:5px solid #22a052}
 form.bulk .choice{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px}
+/* rezultat ispitivanja PASS / FAIL */
+.pill.pass{background:var(--okbg);color:var(--ok)}.pill.fail{background:#fde2e1;color:#b42318}
+.choice.three{grid-template-columns:1fr 1fr 1fr}.choice.three label{font-size:15px;padding:11px;justify-content:center}
+.resch label.pass:has(input:checked){border-color:var(--ok);background:var(--okbg);color:var(--ok);font-weight:700}
+.resch label.fail:has(input:checked){border-color:#b42318;background:#fde2e1;color:#b42318;font-weight:700}
+.resbtns{display:inline-flex;gap:4px;margin-left:6px;vertical-align:middle}
+.resbtns .rb{width:auto;margin:0;padding:3px 9px;font-size:11px;font-weight:700;border-radius:99px;background:#fff;border:1px solid #cfd4dc;color:var(--mut);min-height:0;cursor:pointer}
+.resbtns .rb.pass.on{background:var(--okbg);border-color:var(--ok);color:var(--ok)}
+.resbtns .rb.fail.on{background:#fde2e1;border-color:#b42318;color:#b42318}
+tr.failrow td{background:#fff5f5}
