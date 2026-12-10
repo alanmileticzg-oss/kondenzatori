@@ -339,6 +339,7 @@
       <form class="card" id="fTest"><h2>Ispitivanje</h2>
         <div class="choice two">${tests.map((t) => `<label><input type="radio" name="test_type" value="${h(t.name)}">${h(t.name)}</label>`).join("")}</div>
         <label>Drugo ispitivanje (upiši)</label><input name="test_other">
+        <label>Datum ispitivanja (za naknadni upis promijeni datum)</label>${dateIn("test_date", today())}
         <label>Rezultat / Result</label>
         <div class="choice three resch"><label class="pass"><input type="radio" name="result" value="PASS">✔ PASS</label><label class="fail"><input type="radio" name="result" value="FAIL">✘ FAIL</label><label><input type="radio" name="result" value="" checked>Naknadno</label></div>
         <label>Napomena (parametri, ishod…)</label><textarea name="note"></textarea>
@@ -380,10 +381,14 @@
         if (!test) throw new Error("Odaberite vrstu ispitivanja.");
         if (!tests.some((t) => t.name === test)) await API.addTestType(test);
         const res = fd.get("result") || null;
-        const ev = await API.addEvent(cap.id, "pokus", test, fd.get("note"), res);
+        // naknadni upis: vrijeme događaja = odabrani datum (uz trenutni sat), u budućnosti nije dopušteno
+        const td = fd.get("test_date") || today();
+        if (td > today()) throw new Error("Datum ispitivanja ne može biti u budućnosti.");
+        const n = new Date(), ts = td === today() ? null : new Date(`${td}T${p2(n.getHours())}:${p2(n.getMinutes())}:00`).toISOString();
+        const ev = await API.addEvent(cap.id, "pokus", test, fd.get("note"), res, ts);
         await uploadAll(cap.id, cap.code, ev, f.querySelector("input[type=file]"), "ostalo");
         if (cap.status === "zaprimljen") await API.updateCap(cap.id, { status: "u_ispitivanju" });
-        reload(`Upisano: ${test}${res ? " — " + res : ""}.`);
+        reload(`Upisano: ${test}${res ? " — " + res : ""}${ts ? ` (${fmtD(td)})` : ""}.`);
       });
       onSubmit($("#fFin"), async (fd, f) => {
         const d = fd.get("disposition");

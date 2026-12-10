@@ -179,9 +179,10 @@
       ok(await sb.from("capacitors").update(fields).in("id", ids));
       ok(await sb.from("events").insert(ids.map((id) => ({ capacitor_id: id, kind: "zavrsetak", test_type: null, note: note || "", user_name: me ? me.name : "" }))));
     },
-    async addEvent(capId, kind, testType, note, result) {
+    async addEvent(capId, kind, testType, note, result, ts) {
       const row = { capacitor_id: capId, kind, test_type: testType || null, note: note || "", user_name: me ? me.name : "" };
       if (result) row.result = result;   // PASS / FAIL — samo za ispitivanja
+      if (ts) row.ts = ts;               // naknadni upis s ranijim datumom
       return ok(await sb.from("events").insert(row).select("id").single()).id;
     },
     // naknadna promjena rezultata ispitivanja (PASS / FAIL / null)
@@ -189,7 +190,8 @@
       ok(await sb.from("events").update({ result: result || null }).eq("id", eventId));
     },
     async events(capId) {
-      return ok(await sb.from("events").select("*").eq("capacitor_id", capId).order("id", { ascending: false }));
+      // po vremenu događaja, da naknadno upisano ispitivanje stoji na svom mjestu
+      return ok(await sb.from("events").select("*").eq("capacitor_id", capId).order("ts", { ascending: false }).order("id", { ascending: false }));
     },
     async recentEvents(limit = 15) {
       return ok(await sb.from("events_v").select("*").order("id", { ascending: false }).limit(limit));
