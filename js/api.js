@@ -127,6 +127,8 @@
       if (f.umin != null) q = q.gte("voltage_v", f.umin);
       if (f.umax != null) q = q.lte("voltage_v", f.umax);
       if (f.test) q = q.ilike("tests", `%${f.test}%`);
+      if (f.fail === "da") q = q.eq("has_fail", true);
+      if (f.fail === "ne") q = q.eq("has_fail", false);
       if (f.q) q = API.textFilter(q, f.q, f.noCode ? CAP_TXT.filter((c) => c !== "code") : CAP_TXT);
       return ok(await q);
     },
@@ -177,11 +179,14 @@
       ok(await sb.from("capacitors").update(fields).in("id", ids));
       ok(await sb.from("events").insert(ids.map((id) => ({ capacitor_id: id, kind: "zavrsetak", test_type: null, note: note || "", user_name: me ? me.name : "" }))));
     },
-    async addEvent(capId, kind, testType, note) {
-      return ok(await sb.from("events").insert({
-        capacitor_id: capId, kind, test_type: testType || null, note: note || "",
-        user_name: me ? me.name : "",
-      }).select("id").single()).id;
+    async addEvent(capId, kind, testType, note, result) {
+      const row = { capacitor_id: capId, kind, test_type: testType || null, note: note || "", user_name: me ? me.name : "" };
+      if (result) row.result = result;   // PASS / FAIL — samo za ispitivanja
+      return ok(await sb.from("events").insert(row).select("id").single()).id;
+    },
+    // naknadna promjena rezultata ispitivanja (PASS / FAIL / null)
+    async setResult(eventId, result) {
+      ok(await sb.from("events").update({ result: result || null }).eq("id", eventId));
     },
     async events(capId) {
       return ok(await sb.from("events").select("*").eq("capacitor_id", capId).order("id", { ascending: false }));

@@ -49,6 +49,10 @@
   const fmtCap = (uF) => { if (uF == null) return ""; for (const [u, f] of [["F", 1e6], ["mF", 1e3], ["µF", 1], ["nF", 1e-3], ["pF", 1e-6]]) if (Math.abs(uF) >= f) return `${+(uF / f).toPrecision(6)} ${u}`; return `${uF} µF`; };
   const fmtVolt = (V) => (V == null ? "" : V >= 1000 ? `${+(V / 1000).toPrecision(6)} kV` : `${+V.toPrecision(6)} V`);
   const pill = (st) => `<span class="pill ${h(st)}">${h(STATUS[st] || st)}</span>`;
+  // rezultat ispitivanja PASS / FAIL
+  const resPill = (r) => (r === "PASS" ? '<span class="pill pass">✔ PASS</span>' : r === "FAIL" ? '<span class="pill fail">✘ FAIL</span>' : "");
+  // popis ispitivanja iz caps_v ("OVT PASS, Udarni napon FAIL") s obojenim rezultatima
+  const testsHtml = (t) => h(t).replace(/ (PASS|FAIL)(?=,|$)/g, (m, r) => " " + resPill(r));
   const baseUrl = () => location.origin + location.pathname.replace(/index\.html$/, "");
   const qrUrl = (code) => `${baseUrl()}?k=${encodeURIComponent(code)}`;
   const go = (hash) => { if (location.hash === hash) route(); else location.hash = hash; };
@@ -165,7 +169,7 @@
       Ako QR kod nije čitljiv ili ga nemate, upišite broj koda, serijski broj, proizvođača, tip ili projekt:</p>
       <form id="f"><div class="row"><input name="q" type="search" placeholder="npr. K00012, 12 ili serijski broj" autocapitalize="characters"><button class="u">Traži</button></div></form></div>
       <div class="card"><h2>Zadnji unosi</h2><ul class="timeline">
-      ${ev.map((e) => `<li><a class="code" href="#/k/${h(e.code)}">${h(e.code)}</a> · ${h(EVENT_KIND[e.kind])}${e.test_type ? `: <b>${h(e.test_type)}</b>` : ""}
+      ${ev.map((e) => `<li><a class="code" href="#/k/${h(e.code)}">${h(e.code)}</a> · ${h(EVENT_KIND[e.kind])}${e.test_type ? `: <b>${h(e.test_type)}</b>` : ""} ${resPill(e.result)}
         <div class="t">${fmtTs(e.ts)} · ${h(e.project_name || "")} · ${h(e.user_name || "")}</div></li>`).join("") || `<li class="muted">Još nema unosa.</li>`}
       </ul></div>`, true);
     $("#f").onsubmit = (e) => {
@@ -201,7 +205,7 @@
     const shown = rows.slice(0, 200);
     page(`${form}
       <div class="card"><h2>Kondenzatori <span class="muted small">(${rows.length}${rows.length > shown.length ? `, prikazano ${shown.length}` : ""})</span></h2>
-      ${shown.length ? `<ul class="results">${shown.map((c) => `<li><a href="#/k/${h(c.code)}"><span class="code">${mark(c.code, exact && c.id === exact.id ? [c.code] : words)}</span> ${pill(c.status)}
+      ${shown.length ? `<ul class="results">${shown.map((c) => `<li><a href="#/k/${h(c.code)}"><span class="code">${mark(c.code, exact && c.id === exact.id ? [c.code] : words)}</span> ${pill(c.status)}${c.has_fail ? " " + resPill("FAIL") : ""}
           ${c.serial_no ? `<span class="sn">S/N: <b>${mark(c.serial_no, words)}</b></span>` : ""}</a>
           <div class="muted small">${mark([c.manufacturer, c.cap_type].filter(Boolean).join(" "), words)}${c.capacitance_uf != null ? " · " + h(fmtCap(c.capacitance_uf)) : ""}${c.voltage_v != null ? " · " + h(fmtVolt(c.voltage_v)) + " " + h(c.volt_kind || "") : ""}
           ${c.project_name ? ` · projekt <a href="#/p/${c.project_id}">${mark(c.project_name, words)}</a>` : ""}${c.location ? " · lokacija: " + mark(c.location, words) : ""}</div></li>`).join("")}</ul>`
@@ -315,7 +319,7 @@
     const urls = await API.signedUrls(photos.map((p) => p.path));
     const kv = (k, v) => (v ? `<dt>${k}</dt><dd>${v}</dd>` : "");
     const open = cap.status !== "zavrsen";
-    page(`<h1><span class="code">${h(cap.code)}</span> ${pill(cap.status)}</h1>
+    page(`<h1><span class="code">${h(cap.code)}</span> ${pill(cap.status)}${cap.has_fail ? " " + resPill("FAIL") : ""}</h1>
       <div class="card"><dl class="kv">
         ${kv("Projekt", `<a href="#/p/${cap.project_id}">${h(cap.project_name)}</a>`)}
         ${kv("Dolazak", fmtD(cap.arrival_date))}
@@ -335,6 +339,8 @@
       <form class="card" id="fTest"><h2>Ispitivanje</h2>
         <div class="choice two">${tests.map((t) => `<label><input type="radio" name="test_type" value="${h(t.name)}">${h(t.name)}</label>`).join("")}</div>
         <label>Drugo ispitivanje (upiši)</label><input name="test_other">
+        <label>Rezultat / Result</label>
+        <div class="choice three resch"><label class="pass"><input type="radio" name="result" value="PASS">✔ PASS</label><label class="fail"><input type="radio" name="result" value="FAIL">✘ FAIL</label><label><input type="radio" name="result" value="" checked>Naknadno</label></div>
         <label>Napomena (parametri, ishod…)</label><textarea name="note"></textarea>
         <label>Fotografije (neobavezno)</label>${photoInput()}
         <button class="big">Upiši ispitivanje</button></form>
@@ -348,21 +354,36 @@
       <form class="card" id="fNote"><h2>Napomena / fotografija</h2><textarea name="note"></textarea>
         <div style="margin-top:8px">${photoInput()}</div><button class="sec big">Dodaj</button></form>
       <div class="card"><h2>Povijest</h2><ul class="timeline">
-        ${events.map((e) => `<li><b>${h(EVENT_KIND[e.kind])}</b>${e.test_type ? ": " + h(e.test_type) : ""}${e.note ? `<div>${h(e.note)}</div>` : ""}<div class="t">${fmtTs(e.ts)} · ${h(e.user_name || "?")}</div></li>`).join("")}
+        ${events.map((e) => `<li><b>${h(EVENT_KIND[e.kind])}</b>${e.test_type ? ": " + h(e.test_type) : ""} ${resPill(e.result)}
+          ${e.kind === "pokus" ? `<span class="resbtns" data-ev="${e.id}" data-test="${h(e.test_type || "")}" data-cur="${h(e.result || "")}" title="Rezultat ispitivanja — klik na označeni rezultat ga briše">
+            <button type="button" class="rb pass ${e.result === "PASS" ? "on" : ""}" data-r="PASS">PASS</button><button type="button" class="rb fail ${e.result === "FAIL" ? "on" : ""}" data-r="FAIL">FAIL</button></span>` : ""}
+          ${e.note ? `<div>${h(e.note)}</div>` : ""}<div class="t">${fmtTs(e.ts)} · ${h(e.user_name || "?")}</div></li>`).join("")}
       </ul></div>
       `, true);
     wireFileCounters();
     const reload = (msg) => { flash(msg); viewCap(code).catch(showError); };
+    // naknadno označavanje / promjena rezultata ispitivanja u povijesti
+    $$(".resbtns .rb").forEach((b) => (b.onclick = async () => {
+      const w = b.parentElement, cur = w.dataset.cur || "", nov = cur === b.dataset.r ? "" : b.dataset.r;
+      if (!nov && !confirm(`Obrisati rezultat ${cur} za ispitivanje ${w.dataset.test}?`)) return;
+      $$("button", w).forEach((x) => (x.disabled = true));
+      try {
+        await API.setResult(Number(w.dataset.ev), nov);
+        await API.addEvent(cap.id, "izmjena", null, `Rezultat ispitivanja ${w.dataset.test}: ${cur || "—"} → ${nov || "—"}`);
+        reload(`${w.dataset.test}: ${nov || "rezultat obrisan"}.`);
+      } catch (err) { $$("button", w).forEach((x) => (x.disabled = false)); alert(err.message || err); }
+    }));
 
     if (open) {
       onSubmit($("#fTest"), async (fd, f) => {
         const test = (fd.get("test_other") || "").trim() || fd.get("test_type");
         if (!test) throw new Error("Odaberite vrstu ispitivanja.");
         if (!tests.some((t) => t.name === test)) await API.addTestType(test);
-        const ev = await API.addEvent(cap.id, "pokus", test, fd.get("note"));
+        const res = fd.get("result") || null;
+        const ev = await API.addEvent(cap.id, "pokus", test, fd.get("note"), res);
         await uploadAll(cap.id, cap.code, ev, f.querySelector("input[type=file]"), "ostalo");
         if (cap.status === "zaprimljen") await API.updateCap(cap.id, { status: "u_ispitivanju" });
-        reload(`Upisano: ${test}.`);
+        reload(`Upisano: ${test}${res ? " — " + res : ""}.`);
       });
       onSubmit($("#fFin"), async (fd, f) => {
         const d = fd.get("disposition");
@@ -607,10 +628,10 @@
     sel = sel && rows.some(canFinish);
     return `<div class="tablewrap"><table>
       <tr>${sel ? `<th class="selc"><input type="checkbox" id="selAll" title="Označi sve otvorene"></th>` : ""}${urls ? "<th></th>" : ""}<th>Kod</th>${withProject ? "<th>Projekt</th>" : ""}<th>Status</th><th>Dolazak</th><th>Manufacturer, type /<br>Proizvođač, tip</th><th>S/N /<br>Ser. br.</th><th>C</th><th>U</th><th>f</th><th>Ispitivanja</th><th>Završni korak</th>${withProject ? "<th>Fakt.</th>" : ""}</tr>
-      ${rows.map((c) => `<tr>${sel ? `<td class="selc">${canFinish(c) ? `<input type="checkbox" class="selcap" value="${c.id}">` : ""}</td>` : ""}${urls ? `<td>${c.photo && urls[c.photo] ? `<img class="thumb" src="${h(urls[c.photo])}" loading="lazy">` : ""}</td>` : ""}
+      ${rows.map((c) => `<tr${c.has_fail ? ' class="failrow"' : ""}>${sel ? `<td class="selc">${canFinish(c) ? `<input type="checkbox" class="selcap" value="${c.id}">` : ""}</td>` : ""}${urls ? `<td>${c.photo && urls[c.photo] ? `<img class="thumb" src="${h(urls[c.photo])}" loading="lazy">` : ""}</td>` : ""}
         <td><a class="code" href="#/k/${h(c.code)}">${h(c.code)}</a></td>${withProject ? `<td><a href="#/p/${c.project_id}">${h(c.project_name)}</a></td>` : ""}
         <td>${pill(c.status)}</td><td class="nw">${fmtD(c.arrival_date)}</td><td>${h([c.manufacturer, c.cap_type].filter(Boolean).join(" "))}</td><td>${h(c.serial_no)}</td>
-        <td class="num">${h(fmtCap(c.capacitance_uf))}</td><td class="num">${h(fmtVolt(c.voltage_v))} ${h(c.volt_kind)}</td><td class="num">${c.frequency_hz != null ? h(c.frequency_hz + " Hz") : ""}</td><td>${h(c.tests)}</td>
+        <td class="num">${h(fmtCap(c.capacitance_uf))}</td><td class="num">${h(fmtVolt(c.voltage_v))} ${h(c.volt_kind)}</td><td class="num">${c.frequency_hz != null ? h(c.frequency_hz + " Hz") : ""}</td><td>${testsHtml(c.tests)}</td>
         <td>${c.disposition ? `${h(DISPOSITION[c.disposition])} <span class="muted small">${fmtD(c.disposition_date)}${c.location ? " · " + h(c.location) : ""}</span>` : ""}</td>
         ${withProject ? `<td>${c.project_invoiced ? '<span class="pill yes">da</span>' : ""}</td>` : ""}</tr>`).join("")
         || `<tr><td colspan="12" class="muted">Nema kondenzatora.</td></tr>`}
@@ -650,7 +671,7 @@
   async function viewCaps() {
     const a = Object.fromEntries(params());
     const cu = CAP_UNITS[a.cu || "µF"] || 1;
-    const f = { project: a.project, status: a.status, disposition: a.disposition, test: a.test, q: a.q,
+    const f = { project: a.project, status: a.status, disposition: a.disposition, test: a.test, fail: a.fail, q: a.q,
       cmin: num(a.cmin) == null ? null : num(a.cmin) * cu * (1 - 1e-9), cmax: num(a.cmax) == null ? null : num(a.cmax) * cu * (1 + 1e-9),
       umin: num(a.umin), umax: num(a.umax) };
     const [rows, projects, tests] = await Promise.all([API.caps(f), API.projects(), API.testTypes(true)]);
@@ -662,6 +683,7 @@
         <div><label>Status</label><select name="status"><option value="">svi</option>${opt(Object.entries(STATUS), a.status)}</select></div>
         <div><label>Završni korak</label><select name="disposition"><option value="">svi</option>${opt(Object.entries(DISPOSITION), a.disposition)}</select></div>
         <div><label>Ispitivanje</label><select name="test"><option value="">sva</option>${opt(tests.map((t) => [t.name, t.name]), a.test)}</select></div>
+        <div><label>Rezultat</label><select name="fail"><option value="">svi</option>${opt([["da", "pao na ispitivanju (FAIL)"], ["ne", "bez FAIL"]], a.fail)}</select></div>
         <div><label>C od – do</label><div class="row"><input name="cmin" value="${h(a.cmin)}"><input name="cmax" value="${h(a.cmax)}">
           <select name="cu" style="flex:0 0 70px">${opt(Object.keys(CAP_UNITS).map((u) => [u, u]), a.cu || "µF")}</select></div></div>
         <div><label>U od – do [V]</label><div class="row"><input name="umin" value="${h(a.umin)}"><input name="umax" value="${h(a.umax)}"></div></div>
@@ -685,13 +707,13 @@
     [NP.manufacturer, "manufacturer"], [NP.cap_type, "cap_type"], [NP.serial_no, "serial_no"], ["Capacitance / Kapacitet [µF]", "capacitance_uf"], ["Capacitance / Kapacitet (upisano)", "cap_text"],
     ["Rated voltage / Nazivni napon [V]", "voltage_v"], ["Rated voltage / Nazivni napon (upisano)", "volt_text"], ["AC/DC", "volt_kind"], [NP.freq + " [Hz]", "frequency_hz"],
     [NP.power + " [kVAr]", "power_kvar"], [NP.energy + " [J]", "energy_j"], [NP.phases, "phases"], [NP.bil + " [kV]", "bil_kv"],
-    [NP.fuse, (r) => fuseTxt(r.int_fuse)], [NP.weight + " [kg]", "weight_kg"], [NP.extra, "extra"], ["Ispitivanja", "tests"],
+    [NP.fuse, (r) => fuseTxt(r.int_fuse)], [NP.weight + " [kg]", "weight_kg"], [NP.extra, "extra"], ["Ispitivanja", "tests"], ["FAIL", (r) => (r.has_fail ? "da" : "ne")],
     ["Završni korak", (r) => DISPOSITION[r.disposition] || ""], ["Datum završetka", (r) => fmtD(r.disposition_date)], ["Lokacija", "location"],
     ["Projekt fakturiran", (r) => (r.project_invoiced ? "da" : "ne")]];
   const PROJ_COLS = [["Projekt", "name"], ["Naručitelj", "client"], ["Nalog/ponuda", "order_no"], ["Planirani početak ispitivanja", (r) => fmtD(r.planned_start)], ["Komada", "n"], ["Završeno", "n_zav"],
     ...PSTEPS.flatMap(([f, d, lbl]) => [[lbl, (r) => (r[f] ? "da" : "ne")], [`${lbl} — datum`, (r) => fmtD(r[d])]]), ["Bilješke", "notes"]];
   const EV_COLS = [["Vrijeme", (r) => fmtTs(r.ts)], ["Kod", "code"], ["Projekt", "project_name"], ["Događaj", (r) => EVENT_KIND[r.kind]],
-    ["Ispitivanje", "test_type"], ["Napomena", "note"], ["Upisao", "user_name"]];
+    ["Ispitivanje", "test_type"], ["Rezultat", "result"], ["Napomena", "note"], ["Upisao", "user_name"]];
   const aoa = (cols, rows) => [cols.map((c) => c[0]), ...rows.map((r) => cols.map(([, k]) => { const v = typeof k === "function" ? k(r) : r[k]; return v == null ? "" : v; }))];
   function sheet(wb, name, cols, rows) {
     const ws = XLSX.utils.aoa_to_sheet(aoa(cols, rows));
