@@ -185,6 +185,12 @@
       if (ts) row.ts = ts;               // naknadni upis s ranijim datumom
       return ok(await sb.from("events").insert(row).select("id").single()).id;
     },
+    async setEventTs(eventId, ts) {
+      ok(await sb.from("events").update({ ts }).eq("id", eventId));
+    },
+    async deleteEvent(eventId) {
+      ok(await sb.from("events").delete().eq("id", eventId));
+    },
     // naknadna promjena rezultata ispitivanja (PASS / FAIL / null)
     async setResult(eventId, result) {
       ok(await sb.from("events").update({ result: result || null }).eq("id", eventId));

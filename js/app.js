@@ -357,14 +357,16 @@
       <div class="card"><h2>Povijest</h2><ul class="timeline">
         ${events.map((e) => `<li><b>${h(EVENT_KIND[e.kind])}</b>${e.test_type ? ": " + h(e.test_type) : ""} ${resPill(e.result)}
           ${e.kind === "pokus" ? `<span class="resbtns" data-ev="${e.id}" data-test="${h(e.test_type || "")}" data-cur="${h(e.result || "")}" title="Rezultat ispitivanja — klik na označeni rezultat ga briše">
-            <button type="button" class="rb pass ${e.result === "PASS" ? "on" : ""}" data-r="PASS">PASS</button><button type="button" class="rb fail ${e.result === "FAIL" ? "on" : ""}" data-r="FAIL">FAIL</button></span>` : ""}
+            <button type="button" class="rb pass ${e.result === "PASS" ? "on" : ""}" data-r="PASS">PASS</button><button type="button" class="rb fail ${e.result === "FAIL" ? "on" : ""}" data-r="FAIL">FAIL</button></span>
+            <span class="resbtns evbtns" data-ev="${e.id}" data-test="${h(e.test_type || "")}" data-ts="${h(e.ts)}" data-res="${h(e.result || "")}">
+            <button type="button" class="rb" data-act="date" title="Promijeni datum ispitivanja">📅 Datum</button><button type="button" class="rb del" data-act="del" title="Obriši pogrešno upisano ispitivanje">🗑 Obriši</button></span>` : ""}
           ${e.note ? `<div>${h(e.note)}</div>` : ""}<div class="t">${fmtTs(e.ts)} · ${h(e.user_name || "?")}</div></li>`).join("")}
       </ul></div>
       `, true);
     wireFileCounters();
     const reload = (msg) => { flash(msg); viewCap(code).catch(showError); };
     // naknadno označavanje / promjena rezultata ispitivanja u povijesti
-    $$(".resbtns .rb").forEach((b) => (b.onclick = async () => {
+    $$(".resbtns .rb[data-r]").forEach((b) => (b.onclick = async () => {
       const w = b.parentElement, cur = w.dataset.cur || "", nov = cur === b.dataset.r ? "" : b.dataset.r;
       if (!nov && !confirm(`Obrisati rezultat ${cur} za ispitivanje ${w.dataset.test}?`)) return;
       $$("button", w).forEach((x) => (x.disabled = true));
@@ -373,6 +375,35 @@
         await API.addEvent(cap.id, "izmjena", null, `Rezultat ispitivanja ${w.dataset.test}: ${cur || "—"} → ${nov || "—"}`);
         reload(`${w.dataset.test}: ${nov || "rezultat obrisan"}.`);
       } catch (err) { $$("button", w).forEach((x) => (x.disabled = false)); alert(err.message || err); }
+    }));
+
+    // ispravak pogrešno upisanog ispitivanja: promjena datuma ili brisanje (trag ostaje u povijesti kao „Izmjena podataka”)
+    $$(".evbtns .rb").forEach((b) => (b.onclick = async () => {
+      const w = b.parentElement, id = Number(w.dataset.ev), test = w.dataset.test, old = new Date(w.dataset.ts), oldTxt = fmtTs(w.dataset.ts);
+      const lock = (v) => $$("button", w.parentElement).forEach((x) => (x.disabled = v));
+      try {
+        if (b.dataset.act === "date") {
+          const inp = prompt(`Novi datum ispitivanja „${test}” (dd.mm.yyyy):`, oldTxt.slice(0, 10));
+          if (inp == null) return;
+          const iso = parseYmd(inp);
+          if (!iso) throw new Error(`„${inp}” nije ispravan datum. Upišite npr. 05.12.2026.`);
+          if (iso > today()) throw new Error("Datum ispitivanja ne može biti u budućnosti.");
+          const [y, m, d] = iso.split("-").map(Number), nts = new Date(y, m - 1, d, old.getHours(), old.getMinutes());
+          if (fmtD(iso) === oldTxt.slice(0, 10)) return;
+          lock(true);
+          await API.setEventTs(id, nts.toISOString());
+          await API.addEvent(cap.id, "izmjena", null, `Datum ispitivanja ${test}: ${oldTxt.slice(0, 10)} → ${fmtD(iso)}`);
+          reload(`${test}: datum promijenjen na ${fmtD(iso)}.`);
+        } else {
+          if (!confirm(`Obrisati ispitivanje „${test}” od ${oldTxt}${w.dataset.res ? " (" + w.dataset.res + ")" : ""}?\nFotografije upisane uz njega ostaju sačuvane.`)) return;
+          lock(true);
+          await API.deleteEvent(id);
+          await API.addEvent(cap.id, "izmjena", null, `Obrisano ispitivanje ${test} (${oldTxt}${w.dataset.res ? ", " + w.dataset.res : ""})`);
+          // ako više nema nijednog ispitivanja, kondenzator se vraća u „Zaprimljen”
+          if (cap.status === "u_ispitivanju" && !events.some((e) => e.kind === "pokus" && e.id !== id)) await API.updateCap(cap.id, { status: "zaprimljen" });
+          reload(`Obrisano ispitivanje: ${test}.`);
+        }
+      } catch (err) { lock(false); alert(err.message || err); }
     }));
 
     if (open) {
