@@ -70,6 +70,10 @@ create table if not exists public.events (
   user_name     text default '',
   user_id       uuid default auth.uid()
 );
+-- rezultat ispitivanja (samo za kind = 'pokus'): PASS / FAIL / null = nije ocijenjeno
+alter table public.events add column if not exists result text;
+alter table public.events drop constraint if exists events_result_chk;
+alter table public.events add constraint events_result_chk check (result is null or result in ('PASS', 'FAIL'));
 create index if not exists events_cap_idx on public.events(capacitor_id);
 
 create table if not exists public.photos (
@@ -140,8 +144,9 @@ select c.*,
        p.name     as project_name,
        p.invoiced as project_invoiced,
        p.closed   as project_closed,
-       (select string_agg(distinct e.test_type, ', ')
+       (select string_agg(distinct e.test_type || coalesce(' ' || e.result, ''), ', ')
           from public.events e where e.capacitor_id = c.id and e.kind = 'pokus') as tests,
+       exists (select 1 from public.events e where e.capacitor_id = c.id and e.kind = 'pokus' and e.result = 'FAIL') as has_fail,
        (select ph.path from public.photos ph where ph.capacitor_id = c.id order by ph.id limit 1) as photo
 from public.capacitors c
 left join public.projects p on p.id = c.project_id;
@@ -159,7 +164,8 @@ from public.projects p
 left join public.capacitors c on c.project_id = p.id
 group by p.id;
 
-create or replace view public.events_v with (security_invoker = on) as
+drop view if exists public.events_v;
+create view public.events_v with (security_invoker = on) as
 select e.*, c.code, p.name as project_name
 from public.events e
 join public.capacitors c on c.id = e.capacitor_id
