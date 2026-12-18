@@ -100,7 +100,7 @@
   function page(html, narrow) {
     const me = API.me();
     const r = location.hash.split("?")[0];
-    const nav = [["#/", "Projekti"], ["#/kondenzatori", "Kondenzatori"], ["#/naljepnice", "Naljepnice"], ["#/skeniraj", "Skeniranje"], ...(API.isAdmin() ? [["#/korisnici", "Korisnici"]] : []), ["#/postavke", "Postavke"]];
+    const nav = [["#/", "Projekti"], ["#/plan", "Plan"], ["#/kondenzatori", "Kondenzatori"], ["#/naljepnice", "Naljepnice"], ["#/skeniraj", "Skeniranje"], ...(API.isAdmin() ? [["#/korisnici", "Korisnici"]] : []), ["#/postavke", "Postavke"]];
     let f = sessionStorage.getItem("flash"); sessionStorage.removeItem("flash");
     f = f ? JSON.parse(f) : null;
     document.body.className = "";
@@ -586,25 +586,117 @@
   }
   const legend = () => `<div class="legend">${Object.entries(PSTATE).map(([k, v]) => `<span class="ps ps-${k}">${v}</span>`).join("")}</div>`;
 
+  // ------------------------------------------------------------------ plan ispitivanja: oprema, prostor, preklapanja
+  const RKIND = { oprema: "Oprema", prostor: "Prostor" };
+  const addDays = (iso, n) => { const d = new Date(iso + "T00:00:00Z"); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+  const pEnd = (p) => p.planned_end || p.planned_start;   // bez završetka računa se samo dan početka
+  const fmtRange = (a, b) => (!a ? "" : !b || a === b ? fmtD(a) : `${fmtD(a)} – ${fmtD(b)}`);
+  const fmtPlan = (p) => fmtRange(p.planned_start, p.planned_end);
+  // projekt zauzima opremu dok ispitivanja nisu završena (Nije započet / U ispitivanju) i ima planirani početak
+  const planActive = (p) => !!p.planned_start && (projState(p) === "novi" || projState(p) === "tijek");
+  // sukobi: dani u kojima aktivni projekti zajedno trebaju više komada nego što ih ima
+  // vraća [{res, from, to, total, items: [{p, qty}]}]
+  function findConflicts(projects, needs, resources) {
+    const act = new Map(projects.filter(planActive).map((p) => [p.id, p]));
+    const out = [];
+    for (const r of resources) {
+      const ns = needs.filter((n) => n.resource_id === r.id && act.has(n.project_id));
+      if (!ns.length || ns.reduce((s, n) => s + n.qty, 0) <= r.qty) continue;
+      // granice razdoblja: početak i dan nakon završetka svakog projekta
+      const pts = [...new Set(ns.flatMap((n) => { const p = act.get(n.project_id); return [p.planned_start, addDays(pEnd(p), 1)]; }))].sort();
+      for (let i = 0; i < pts.length - 1; i++) {
+        const a = pts[i], b = addDays(pts[i + 1], -1);
+        const here = ns.filter((n) => { const p = act.get(n.project_id); return p.planned_start <= a && pEnd(p) >= a; });
+        const tot = here.reduce((s, n) => s + n.qty, 0);
+        if (tot <= r.qty) continue;
+        const key = here.map((n) => n.project_id).sort().join(","), last = out[out.length - 1];
+        if (last && last.res === r && last.key === key && addDays(last.to, 1) === a) last.to = b;
+        else out.push({ res: r, key, from: a, to: b, total: tot, items: here.map((n) => ({ p: act.get(n.project_id), qty: n.qty })) });
+      }
+    }
+    return out.sort((x, y) => x.from.localeCompare(y.from) || x.res.name.localeCompare(y.res.name, "hr"));
+  }
+  const overlaps = (p, q) => p.planned_start <= pEnd(q) && q.planned_start <= pEnd(p);
+  const conflictTxt = (c, selfId) => `<b>${h(c.res.name)}</b> <span class="muted small">(${RKIND[c.res.kind]}, ima ${c.res.qty} kom.)</span> — ${fmtRange(c.from, c.to)}:
+    ${c.items.map((i) => `${i.p.id === selfId ? "<b>ovaj projekt</b>" : `<a href="#/p/${i.p.id}">${h(i.p.name)}</a> <span class="muted small">(${fmtPlan(i.p)})</span>`}${i.qty > 1 || c.res.qty > 1 ? " ×" + i.qty : ""}`).join(" + ")}
+    ${c.res.qty > 1 ? ` = <b>${c.total}</b> &gt; ${c.res.qty}` : ""}`;
+
+  // odabir klikom: planirani pokusi i potrebna oprema / prostor (kod opreme s više komada bira se i količina)
+  function testPicker(tests, sel) {
+    const names = [...tests.filter((t) => t.active).map((t) => t.name), ...sel.filter((s) => !tests.some((t) => t.active && t.name === s))];
+    return names.length ? `<div class="chips">${names.map((n) => `<label class="chip"><input type="checkbox" name="ptest" value="${h(n)}" ${sel.includes(n) ? "checked" : ""}>${h(n)}</label>`).join("")}</div>`
+      : `<p class="muted small">Nema vrsta ispitivanja — dodajte ih u <a href="#/postavke">Postavkama</a>.</p>`;
+  }
+  function resPicker(resources, sel) {
+    const shown = resources.filter((r) => r.active || sel.has(r.id));
+    if (!shown.length) return `<p class="muted small">Popis opreme i prostora je prazan — dodajte ga u <a href="#/postavke">Postavke → Oprema i prostor</a>.</p>`;
+    return Object.entries(RKIND).map(([k, t]) => {
+      const rs = shown.filter((r) => r.kind === k);
+      return rs.length ? `<div class="rgroup"><div class="rgl">${t}</div><div class="chips">${rs.map((r) => `<label class="chip" ${r.notes ? `title="${h(r.notes)}"` : ""}><input type="checkbox" name="res" value="${r.id}" ${sel.has(r.id) ? "checked" : ""}>${h(r.name)}${r.qty > 1
+        ? ` <select name="rq_${r.id}" class="rq" title="Koliko komada treba (laboratorij ima ${r.qty})">${Array.from({ length: Math.max(r.qty, sel.get(r.id) || 1) }, (_, i) => `<option ${i + 1 === (sel.get(r.id) || 1) ? "selected" : ""}>${i + 1}</option>`).join("")}</select><span class="muted small">/${r.qty}</span>` : ""}</label>`).join("")}</div></div>` : "";
+    }).join("") + `<p class="muted small" style="margin:6px 0 0">Popis se uređuje u <a href="#/postavke">Postavke → Oprema i prostor</a>.</p>`;
+  }
+  const resFromForm = (form) => $$("input[name=res]:checked", form).map((b) => ({ resource_id: Number(b.value), qty: Number((form.elements["rq_" + b.value] || {}).value || 1) }));
+  const planFields = (p) => `<div class="row"><div class="planbox"><label>Planirani početak ispitivanja</label>${dateIn("planned_start", p.planned_start)}</div>
+      <div class="planbox"><label>Planirani završetak ispitivanja</label>${dateIn("planned_end", p.planned_end)}</div></div>`;
+  function checkPlanDates(fd) {
+    const a = fd.get("planned_start") || null, b = fd.get("planned_end") || null;
+    if (b && !a) throw new Error("Upišite i planirani početak ispitivanja.");
+    if (a && b && b < a) throw new Error("Planirani završetak ne može biti prije početka.");
+    return { planned_start: a, planned_end: b };
+  }
+
+  // živa provjera preklapanja dok se upisuju datumi i klikće oprema
+  function wirePlanCheck(form, base, ctx) {
+    const box = $("#planchk", form);
+    // količina odabrana na padajućem izborniku sama označava opremu
+    $$("select.rq", form).forEach((s) => s.addEventListener("change", () => { s.closest("label").querySelector("input").checked = true; }));
+    const run = () => {
+      const v = { ...base, id: base.id || -1, planned_start: form.elements.planned_start.value || null, planned_end: form.elements.planned_end.value || null };
+      for (const [f] of PSTEPS) if (form.elements[f]) v[f] = form.elements[f].checked;
+      if (v.planned_end && v.planned_start && v.planned_end < v.planned_start) { box.innerHTML = `<div class="pc bad">Završetak je prije početka.</div>`; return; }
+      if (!v.planned_start) { box.innerHTML = `<div class="pc">Upišite planirani početak i završetak — tada se provjerava preklapanje opreme i prostora s drugim projektima.</div>`; return; }
+      if (!planActive(v)) { box.innerHTML = `<div class="pc">Ispitivanja su završena — projekt više ne zauzima opremu ni prostor.</div>`; return; }
+      const others = ctx.projects.filter((p) => p.id !== v.id);
+      const mine = resFromForm(form).map((n) => ({ ...n, project_id: v.id }));
+      const cs = findConflicts([...others, v], [...ctx.needs.filter((n) => n.project_id !== v.id), ...mine], ctx.resources).filter((c) => c.items.some((i) => i.p.id === v.id));
+      const inC = new Set(cs.flatMap((c) => c.items.map((i) => i.p.id)));
+      const same = others.filter((p) => planActive(p) && overlaps(p, v) && !inC.has(p.id));
+      box.innerHTML = (cs.length ? `<div class="pc bad"><b>⚠ Ne može paralelno — nedostaje opreme ili prostora:</b><ul>${cs.map((c) => `<li>${conflictTxt(c, v.id)}</li>`).join("")}</ul></div>`
+        : `<div class="pc good">✔ Nema preklapanja opreme ni prostora s drugim projektima${mine.length ? "" : " (nije odabrana oprema)"}.</div>`)
+        + (same.length ? `<div class="pc">U istom razdoblju (bez zajedničke opreme): ${same.map((p) => `<a href="#/p/${p.id}">${h(p.name)}</a> <span class="muted small">(${fmtPlan(p)})</span>`).join(", ")}</div>` : "")
+        + (!v.planned_end ? `<div class="pc muted small">Bez planiranog završetka računa se samo dan početka.</div>` : "");
+    };
+    // nakon zajedničkog rukovatelja datumima (on na razini dokumenta upisuje ISO datum u skriveno polje)
+    const later = () => setTimeout(run, 0);
+    form.addEventListener("input", later); form.addEventListener("change", later);
+    run();
+  }
+
   async function viewDashboard() {
     const show = params().get("show") || "otvoreni";
-    const [rows, tot, clients] = await Promise.all([API.projects(show === "svi" ? null : show), API.statusCounts(), API.clients()]);
+    const [rows, tot, clients, needs, resources] = await Promise.all([API.projects(show === "svi" ? null : show), API.statusCounts(), API.clients(), API.needs(), API.resources(true)]);
     const yes = (b, t) => `<span class="pill ${b ? "yes" : "no"}">${b ? h(t || "da") : "ne"}</span>`;
+    // projekti kojima nedostaje opreme ili prostora zbog preklapanja
+    const conf = findConflicts(rows, needs, resources), cby = new Map();
+    conf.forEach((c) => c.items.forEach((i) => cby.set(i.p.id, [...(cby.get(i.p.id) || []), c])));
+    const warn = (r) => (cby.has(r.id) ? ` <a class="cfw" href="#/plan?od=${cby.get(r.id)[0].from}" title="Preklapanje: ${h(cby.get(r.id).map((c) => `${c.res.name} (${fmtRange(c.from, c.to)})`).join("; "))}">⚠</a>` : "");
     page(`<div class="stats">${Object.entries(STATUS).map(([k, v]) => `<a class="stat" href="${k === "rezerviran" ? "#/naljepnice" : "#/kondenzatori?status=" + k}"><b>${tot[k]}</b><span>${v}</span></a>`).join("")}</div>
       <div class="tabs">${[["otvoreni", "Otvoreni"], ["nefakturirani", "Za fakturiranje"], ["fakturirani", "Fakturirani"], ["svi", "Svi"]]
         .map(([k, v]) => `<a class="${show === k ? "on" : ""}" href="#/?show=${k}">${v}</a>`).join("")}</div>
       <div class="tablewrap"><table class="compact">
-        <tr><th>Projekt</th><th>Stanje</th><th>Naručitelj</th><th class="hide-m">Nalog</th><th class="plan">Planirani početak ispitivanja</th><th>Kom.</th><th>Zaprim.</th><th>Ispit.</th><th>Završ.</th><th class="hide-m">Prvi dolazak</th><th class="hide-m">Isp. završena</th><th class="hide-m">DRAFT</th><th class="hide-m">Izvještaji</th><th>Fakturiran</th></tr>
-        ${rows.map((r) => `<tr class="pr pr-${projState(r)}"><td><a href="#/p/${r.id}"><b>${h(r.name)}</b></a></td><td>${ppill(r)}</td><td>${h(r.client)}</td><td class="hide-m">${h(r.order_no)}</td>
-          <td class="plan${planCls(r)}">${fmtD(r.planned_start)}</td><td class="num">${r.n}${+r.n_rez ? ` <span class="muted small">(+${r.n_rez} nalj.)</span>` : ""}</td><td class="num">${r.n_zap}</td><td class="num">${r.n_isp}</td><td class="num">${r.n_zav}</td>
+        <tr><th>Projekt</th><th>Stanje</th><th>Naručitelj</th><th class="hide-m">Nalog</th><th class="plan">Plan ispitivanja (od – do)</th><th>Kom.</th><th>Zaprim.</th><th>Ispit.</th><th>Završ.</th><th class="hide-m">Prvi dolazak</th><th class="hide-m">Isp. završena</th><th class="hide-m">DRAFT</th><th class="hide-m">Izvještaji</th><th>Fakturiran</th></tr>
+        ${rows.map((r) => `<tr class="pr pr-${projState(r)}"><td><a href="#/p/${r.id}"><b>${h(r.name)}</b></a>${warn(r)}</td><td>${ppill(r)}</td><td>${h(r.client)}</td><td class="hide-m">${h(r.order_no)}</td>
+          <td class="plan${planCls(r)}">${fmtPlan(r)}</td><td class="num">${r.n}${+r.n_rez ? ` <span class="muted small">(+${r.n_rez} nalj.)</span>` : ""}</td><td class="num">${r.n_zap}</td><td class="num">${r.n_isp}</td><td class="num">${r.n_zav}</td>
           <td class="hide-m">${fmtD(r.first_arrival)}</td>${PSTEPS.map(([f, d], i) => `<td${i < 3 ? ' class="hide-m"' : ""}>${yes(r[f], fmtD(r[d]))}</td>`).join("")}</tr>`).join("")
           || `<tr><td colspan="14" class="muted">Nema projekata.</td></tr>`}
-      </table></div>${legend()}
+      </table></div>${legend()}${conf.length ? `<p class="small"><span class="cfw">⚠</span> projekt kojem zbog preklapanja nedostaje opreme ili prostora — <a href="#/plan">otvori plan</a></p>` : ""}
       <form class="card" id="f" style="margin-top:14px"><h2>Novi projekt</h2>
         <div class="row"><input name="name" placeholder="Naziv (npr. PROBA1)" required><input name="client" placeholder="Naručitelj" list="clients" autocomplete="off">${clientList(clients)}<input name="order_no" placeholder="Broj naloga/ponude"></div>
-        <div class="row" style="margin-top:8px;align-items:flex-end"><div><label>Planirani početak ispitivanja</label>${dateIn("planned_start", null)}</div><button class="u" style="flex:0 0 auto">Dodaj</button></div></form>`);
+        <div class="row" style="margin-top:8px;align-items:flex-end"><div><label>Planirani početak ispitivanja</label>${dateIn("planned_start", null)}</div><div><label>Planirani završetak</label>${dateIn("planned_end", null)}</div><button class="u" style="flex:0 0 auto">Dodaj</button></div>
+        <p class="muted small" style="margin-bottom:0">Pokuse, opremu i prostor odabirete na stranici projekta, koja se otvara nakon dodavanja.</p></form>`);
     onSubmit($("#f"), async (fd) => {
-      const id = await API.createProject({ name: fd.get("name").trim(), client: fd.get("client").trim(), order_no: fd.get("order_no").trim(), planned_start: fd.get("planned_start") || null });
+      const id = await API.createProject({ name: fd.get("name").trim(), client: fd.get("client").trim(), order_no: fd.get("order_no").trim(), ...checkPlanDates(fd) });
       go("#/p/" + id);
     });
   }
@@ -612,17 +704,24 @@
   const clientList = (cl) => `<datalist id="clients">${cl.map((c) => `<option value="${h(c)}">`).join("")}</datalist>`;
 
   async function viewProject(id) {
-    const [p, caps, clients] = await Promise.all([API.project(id), API.caps({ project: id }), API.clients()]);
+    const [p, caps, clients, projects, needs, resources, tests] = await Promise.all([API.project(id), API.caps({ project: id }), API.clients(),
+      API.projects(), API.needs(), API.resources(true), API.testTypes(true)]);
     if (!p) { page(`<div class="card">Projekt ne postoji.</div>`); return; }
     const urls = await API.signedUrls(caps.map((c) => c.photo));
     const adm = API.isAdmin();
     const dis = adm ? "" : "disabled";
+    const myNeeds = new Map(needs.filter((n) => n.project_id === p.id).map((n) => [n.resource_id, n.qty]));
     page(`<h1>${h(p.name)} ${ppill(p)}</h1>
       <form class="card" id="f">
         <div class="row"><div><label>Naziv</label><input name="name" value="${h(p.name)}" required></div>
           <div><label>Naručitelj</label><input name="client" value="${h(p.client)}" list="clients" autocomplete="off">${clientList(clients)}</div>
-          <div><label>Broj naloga / ponude</label><input name="order_no" value="${h(p.order_no)}"></div>
-          <div class="planbox"><label>Planirani početak ispitivanja</label>${dateIn("planned_start", p.planned_start)}</div></div>
+          <div><label>Broj naloga / ponude</label><input name="order_no" value="${h(p.order_no)}"></div></div>
+        <fieldset class="planset"><legend>Plan ispitivanja</legend>
+          ${planFields(p)}
+          <label>Planirani pokusi</label>${testPicker(tests, p.planned_tests || [])}
+          <label>Potrebna oprema i prostor</label>${resPicker(resources, myNeeds)}
+          <div id="planchk"></div>
+          <p class="small" style="margin:8px 0 0"><a href="#/plan${p.planned_start ? "?od=" + p.planned_start : ""}">📅 Otvori plan svih projekata →</a></p></fieldset>
         <div class="row">${PSTEPS.map(([f, d, lbl]) => { const x = f === "invoiced" ? dis : "";
           return `<div><label><input type="checkbox" name="${f}" style="width:auto" ${p[f] ? "checked" : ""} ${x}> ${lbl}</label>${dateIn(d, p[d], x)}</div>`; }).join("")}</div>
         ${adm ? "" : `<p class="muted small">Fakturiranje označava administrator.</p>`}
@@ -638,15 +737,20 @@
         <form id="fDel"><label>Za potvrdu upišite naziv projekta</label><div class="row"><input name="confirm" autocomplete="off" placeholder="${h(p.name)}"><button class="danger u" style="flex:0 0 auto">Obriši projekt</button></div></form>
       </details>`}`);
     onSubmit($("#f"), async (fd) => {
-      const upd = { name: fd.get("name").trim(), client: fd.get("client").trim(), order_no: fd.get("order_no").trim(), planned_start: fd.get("planned_start") || null, notes: fd.get("notes").trim() };
+      const upd = { name: fd.get("name").trim(), client: fd.get("client").trim(), order_no: fd.get("order_no").trim(), ...checkPlanDates(fd),
+        planned_tests: fd.getAll("ptest"), notes: fd.get("notes").trim() };
       for (const [f, d] of PSTEPS) {
         if (f === "invoiced" && !adm) continue;
         const on = !!fd.get(f);
         upd[f] = on; upd[d] = on ? fd.get(d) || p[d] || today() : null;
       }
       await API.updateProject(p.id, upd);
-      flash("Projekt spremljen."); viewProject(id).catch(showError);
+      await API.setProjectResources(p.id, resFromForm($("#f")));
+      const bad = $("#planchk .pc.bad");
+      flash(bad ? "Projekt spremljen — ali oprema ili prostor se preklapaju s drugim projektom (vidi Plan ispitivanja)." : "Projekt spremljen.", bad ? "warn" : "ok");
+      viewProject(id).catch(showError);
     });
+    wirePlanCheck($("#f"), p, { projects, needs, resources });
     $("#xls").onclick = (e) => { e.preventDefault(); exportXlsx(caps, `${p.name}_kondenzatori`); };
     wireBulk((msg) => { flash(msg); viewProject(id).catch(showError); });
     if (adm) onSubmit($("#fDel"), async (fd) => {
@@ -656,6 +760,77 @@
       flash(`Projekt ${p.name} je obrisan.`);
       go("#/?show=svi");
     });
+  }
+
+  // ------------------------------------------------------------------ plan: vremenska crta projekata i zauzeće opreme
+  async function viewPlan() {
+    const a = params();
+    const monday = (iso) => addDays(iso, -((new Date(iso + "T00:00:00Z").getUTCDay() + 6) % 7));
+    const from = monday(parseYmd(fmtD(a.get("od") || "")) || today());
+    const weeks = [4, 8, 12, 26, 52].includes(Number(a.get("tj"))) ? Number(a.get("tj")) : 8;
+    const all = a.get("svi") === "1";
+    const to = addDays(from, weeks * 7 - 1), t0 = today();
+    const [projects, needs, resources] = await Promise.all([API.projects(), API.needs(), API.resources(true)]);
+    const conf = findConflicts(projects, needs, resources);
+    const days = Array.from({ length: weeks * 7 }, (_, i) => addDays(from, i));
+    const we = (d) => [0, 6].includes(new Date(d + "T00:00:00Z").getUTCDay());
+    const dcls = (d) => (we(d) ? " we" : "") + (d === t0 ? " t0" : "") + (d.slice(8) === "01" ? " m1" : "");
+    const inWin = (p) => p.planned_start && p.planned_start <= to && pEnd(p) >= from;
+    const shownP = projects.filter((p) => inWin(p) && (all || planActive(p)))
+      .sort((x, y) => x.planned_start.localeCompare(y.planned_start) || x.name.localeCompare(y.name, "hr"));
+    const resById = new Map(resources.map((r) => [r.id, r]));
+    const needsOf = (pid) => needs.filter((n) => n.project_id === pid && resById.has(n.resource_id));
+    // dani preklapanja po projektu i po opremi
+    const cfDay = new Set();
+    conf.forEach((c) => { for (let d = c.from; d <= c.to && d <= to; d = addDays(d, 1)) if (d >= from) { cfDay.add("r" + c.res.id + d); c.items.forEach((i) => cfDay.add("p" + i.p.id + d)); } });
+    const cfP = new Set(conf.flatMap((c) => c.items.map((i) => i.p.id)));
+    const head = `<tr><th class="pn" rowspan="2">${"&nbsp;"}</th>${Array.from({ length: weeks }, (_, w) => `<th colspan="7" class="wk">${fmtD(days[w * 7]).slice(0, 6)}</th>`).join("")}</tr>
+      <tr>${days.map((d) => `<th class="dn${dcls(d)}">${+d.slice(8)}</th>`).join("")}</tr>`;
+    const tip = (p) => [p.name, fmtPlan(p), PSTATE[projState(p)], (p.planned_tests || []).length ? "Pokusi: " + p.planned_tests.join(", ") : "", p.equipment ? "Oprema: " + p.equipment : ""].filter(Boolean).join("\n");
+    const gantt = shownP.map((p) => {
+      const st = projState(p), act = planActive(p);
+      return `<tr><td class="pn"><a href="#/p/${p.id}" title="${h(tip(p))}"><b>${h(p.name)}</b></a>${cfP.has(p.id) && act ? ' <span class="cfw">⚠</span>' : ""}
+        <div class="muted small">${fmtPlan(p)}${(p.planned_tests || []).length ? " · " + h(p.planned_tests.join(", ")) : ""}</div></td>
+        ${days.map((d) => { const on = d >= p.planned_start && d <= pEnd(p);
+          return `<td class="g${dcls(d)}${on ? " on g-" + st : ""}${on && act && cfDay.has("p" + p.id + d) ? " cf" : ""}"${on ? ` title="${h(p.name)} · ${fmtD(d)}"` : ""}></td>`; }).join("")}</tr>`;
+    }).join("");
+    // zauzeće opreme / prostora po danima (računaju se samo projekti koji još nisu završili ispitivanja)
+    const actP = projects.filter((p) => planActive(p) && inWin(p));
+    const usedRes = resources.filter((r) => actP.some((p) => needsOf(p.id).some((n) => n.resource_id === r.id)));
+    const occ = usedRes.map((r) => {
+      const users = actP.map((p) => ({ p, n: needsOf(p.id).find((n) => n.resource_id === r.id) })).filter((x) => x.n);
+      return `<tr><td class="pn"><b>${h(r.name)}</b><div class="muted small">${RKIND[r.kind]} · ima ${r.qty} kom.</div></td>
+        ${days.map((d) => { const here = users.filter((x) => d >= x.p.planned_start && d <= pEnd(x.p)); const u = here.reduce((s, x) => s + x.n.qty, 0);
+          if (!u) return `<td class="g${dcls(d)}"></td>`;
+          return `<td class="g${dcls(d)} ${u > r.qty ? "over" : u === r.qty ? "full" : "part"}" title="${h(fmtD(d) + ": " + here.map((x) => x.p.name + (x.n.qty > 1 ? " ×" + x.n.qty : "")).join(", ") + ` — zauzeto ${u} od ${r.qty}`)}">${r.qty > 1 || u > 1 ? u : ""}</td>`; }).join("")}</tr>`;
+    }).join("");
+    const noPlan = projects.filter((p) => !p.planned_start && (projState(p) === "novi" || projState(p) === "tijek"));
+    const q = (o) => { const s = new URLSearchParams({ od: from, tj: weeks, ...(all ? { svi: 1 } : {}), ...o }); return "#/plan?" + s.toString(); };
+    page(`<h1>Plan ispitivanja</h1>
+      <form class="card planctl" id="f"><div class="row" style="align-items:flex-end;flex-wrap:wrap">
+        <div><label>Od tjedna</label>${dateIn("od", from)}</div>
+        <div><label>Prikaz</label><select name="tj">${[4, 8, 12, 26, 52].map((n) => `<option value="${n}" ${n === weeks ? "selected" : ""}>${n} tjedana</option>`).join("")}</select></div>
+        <div><label class="chk" style="margin-bottom:12px"><input type="checkbox" name="svi" value="1" ${all ? "checked" : ""}> prikaži i projekte sa završenim ispitivanjima</label></div>
+        <div style="flex:0 0 auto"><button>Prikaži</button></div></div>
+        <p class="small" style="margin:10px 0 0"><a href="${q({ od: addDays(from, -7 * weeks) })}">← ranije</a> · <a href="${q({ od: monday(t0) })}">ovaj tjedan</a> · <a href="${q({ od: addDays(from, 7 * weeks) })}">kasnije →</a></p></form>
+      ${conf.length ? `<div class="card cfcard"><h2>⚠ Ne može paralelno (${conf.length})</h2><ul>${conf.map((c) => `<li>${conflictTxt(c)}${c.to < from || c.from > to ? ` <a class="small" href="${q({ od: monday(c.from) })}">prikaži</a>` : ""}</li>`).join("")}</ul>
+        <p class="muted small" style="margin-bottom:0">Riješiti pomicanjem datuma u jednom od projekata ili promjenom potrebne opreme.</p></div>`
+        : `<div class="card pc good">✔ Nema preklapanja opreme ni prostora među projektima koji još nisu završili ispitivanja.</div>`}
+      <div class="card"><h2>Projekti</h2>
+        ${shownP.length ? `<div class="tablewrap"><table class="gantt">${head}${gantt}</table></div>` : `<p class="muted">U ovom razdoblju nema planiranih projekata.</p>`}
+        ${legend()}<div class="legend"><span class="ps cfl">preklapanje opreme / prostora</span><span class="ps t0l">danas</span></div></div>
+      <div class="card"><h2>Zauzeće opreme i prostora</h2>
+        ${usedRes.length ? `<div class="tablewrap"><table class="gantt occ">${head}${occ}</table></div>
+          <div class="legend"><span class="ps occ-part">djelomično zauzeto</span><span class="ps occ-full">sve zauzeto</span><span class="ps occ-over">premalo — preklapanje</span></div>
+          <p class="muted small">Broj u polju = koliko komada je taj dan zauzeto. Prikazana je samo oprema koju trebaju projekti u ovom razdoblju.</p>`
+          : `<p class="muted">U ovom razdoblju nijedan projekt nema odabranu opremu ni prostor.</p>`}</div>
+      ${noPlan.length ? `<div class="card"><h2>Bez datuma <span class="muted small">(${noPlan.length})</span></h2><p class="muted small" style="margin-top:0">Ovi projekti još nisu završili ispitivanja, a nemaju planirani početak — ne ulaze u provjeru preklapanja.</p>
+        <p>${noPlan.map((p) => `<a href="#/p/${p.id}">${h(p.name)}</a>${p.equipment ? ` <span class="muted small">(${h(p.equipment)})</span>` : ""}`).join(" · ")}</p></div>` : ""}`);
+    $("#f").onsubmit = (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      go(q({ od: fd.get("od") || t0, tj: fd.get("tj"), svi: fd.get("svi") ? 1 : 0 }).replace(/&svi=0/, ""));
+    };
   }
 
   // kondenzatori kojima se može grupno dati završni korak (zaprimljeni ili u ispitivanju)
@@ -746,7 +921,8 @@
     [NP.fuse, (r) => fuseTxt(r.int_fuse)], [NP.weight + " [kg]", "weight_kg"], [NP.extra, "extra"], ["Ispitivanja", "tests"], ["FAIL", (r) => (r.has_fail ? "da" : "ne")],
     ["Završni korak", (r) => DISPOSITION[r.disposition] || ""], ["Datum završetka", (r) => fmtD(r.disposition_date)], ["Lokacija", "location"],
     ["Projekt fakturiran", (r) => (r.project_invoiced ? "da" : "ne")]];
-  const PROJ_COLS = [["Projekt", "name"], ["Naručitelj", "client"], ["Nalog/ponuda", "order_no"], ["Planirani početak ispitivanja", (r) => fmtD(r.planned_start)], ["Komada", "n"], ["Završeno", "n_zav"],
+  const PROJ_COLS = [["Projekt", "name"], ["Naručitelj", "client"], ["Nalog/ponuda", "order_no"], ["Planirani početak ispitivanja", (r) => fmtD(r.planned_start)], ["Planirani završetak ispitivanja", (r) => fmtD(r.planned_end)],
+    ["Planirani pokusi", (r) => (r.planned_tests || []).join(", ")], ["Oprema i prostor", "equipment"], ["Komada", "n"], ["Završeno", "n_zav"],
     ...PSTEPS.flatMap(([f, d, lbl]) => [[lbl, (r) => (r[f] ? "da" : "ne")], [`${lbl} — datum`, (r) => fmtD(r[d])]]), ["Bilješke", "notes"]];
   const EV_COLS = [["Vrijeme", (r) => fmtTs(r.ts)], ["Kod", "code"], ["Projekt", "project_name"], ["Događaj", (r) => EVENT_KIND[r.kind]],
     ["Ispitivanje", "test_type"], ["Rezultat", "result"], ["Napomena", "note"], ["Upisao", "user_name"]];
@@ -763,9 +939,10 @@
     XLSX.writeFile(wb, `${name}_${stamp()}.xlsx`);
   }
   async function exportAll() {
-    const [caps, projects, events] = await Promise.all([API.caps({}), API.projects(), API.allEvents()]);
+    const [caps, projects, events, res] = await Promise.all([API.caps({}), API.projects(), API.allEvents(), API.resources(true)]);
     const wb = XLSX.utils.book_new();
     sheet(wb, "Kondenzatori", EXPORT_COLS, caps); sheet(wb, "Projekti", PROJ_COLS, projects); sheet(wb, "Povijest", EV_COLS, events);
+    sheet(wb, "Oprema i prostor", [["Naziv", "name"], ["Vrsta", (r) => RKIND[r.kind]], ["Komada", "qty"], ["Napomena", "notes"], ["Aktivno", (r) => (r.active ? "da" : "ne")]], res);
     XLSX.writeFile(wb, `kondenzatori_sve_${stamp()}.xlsx`);
   }
   function exportCsv(rows) {
@@ -931,8 +1108,9 @@ Nakon prve prijave: Postavke → upisati ime i promijeniti lozinku.</pre>
 
   // ------------------------------------------------------------------ postavke
   async function viewSettings() {
-    const tests = await API.testTypes(true);
+    const [tests, res] = await Promise.all([API.testTypes(true), API.resources(true)]);
     const me = API.me();
+    const kindSel = (cur) => `<select name="kind">${Object.entries(RKIND).map(([k, v]) => `<option value="${k}" ${k === cur ? "selected" : ""}>${v}</option>`).join("")}</select>`;
     page(`<h1>Postavke</h1>
       <div class="card"><h2>Moj račun</h2><p class="muted small">${h(me.email)}${API.isAdmin() ? ` · <span class="pill yes">administrator</span> · <a href="#/korisnici">Korisnici</a>` : ""}</p>
         <form id="fName"><label>Ime koje se prikazuje uz unose</label><div class="row"><input name="name" value="${h(me.name)}" required><button class="u">Spremi</button></div></form>
@@ -945,6 +1123,16 @@ Nakon prve prijave: Postavke → upisati ime i promijeniti lozinku.</pre>
           <td class="nw" style="width:1%"><button class="sec" data-ed="${t.id}" data-n="${h(t.name)}">✏️ Uredi</button><button class="sec" data-t="${t.id}" data-a="${t.active ? 0 : 1}">${t.active ? "Sakrij" : "Ponovno prikaži"}</button>
           <button class="danger" data-del="${t.id}" data-n="${h(t.name)}" title="Obriši">🗑 Obriši</button></td></tr>`).join("") || `<tr><td class="muted">Nema vrsta ispitivanja.</td></tr>`}</table>
         <form id="fAdd" style="margin-top:10px"><div class="row"><input name="name" placeholder="Nova vrsta ispitivanja" required><button class="u">Dodaj</button></div></form></div>
+      <div class="card" id="oprema"><h2>Oprema i prostor</h2><p class="muted small">Popis iz kojeg se na stranici projekta klikom odabire što ispitivanje treba.
+        <b>Komada</b> — koliko ih laboratorij ima: npr. 3 izvora mogu istodobno raditi za tri projekta, a četvrti bi bio preklapanje.
+        Prostor (kavez, ispitno polje…) obično ima 1 komad. <b>Sakrij</b> — više se ne nudi novim projektima.</p>
+        <table class="ttypes">${res.map((r) => `<tr class="${r.active ? "" : "off"}"><td><b>${h(r.name)}</b> <span class="pill ${r.kind === "prostor" ? "yes" : ""}">${RKIND[r.kind]}</span> <span class="muted small">${r.qty} kom.</span>${r.active ? "" : ' <span class="pill no">skriveno</span>'}
+            ${r.notes ? `<div class="muted small">${h(r.notes)}</div>` : ""}</td>
+          <td class="nw" style="width:1%"><button class="sec" data-red="${r.id}">✏️ Uredi</button><button class="sec" data-rt="${r.id}" data-a="${r.active ? 0 : 1}">${r.active ? "Sakrij" : "Ponovno prikaži"}</button>
+          <button class="danger" data-rdel="${r.id}" data-n="${h(r.name)}">🗑 Obriši</button></td></tr>`).join("") || `<tr><td class="muted">Popis je prazan.</td></tr>`}</table>
+        <form id="fRes" style="margin-top:10px"><div class="row resrow"><input name="name" placeholder="Naziv (npr. Izvor Belotti, VN kavez 1)" required>${kindSel("oprema")}
+          <input name="qty" type="number" min="1" max="99" value="1" title="Komada" style="flex:0 0 80px"><button class="u">Dodaj</button></div>
+          <input name="notes" placeholder="Napomena (neobavezno: podaci, lokacija…)" style="margin-top:6px"></form></div>
       <div class="card"><h2>Sigurnosna kopija</h2><p class="muted small">Preuzmite sve podatke (kondenzatori, projekti, povijest) u Excel i spremite u OneDrive mapu — preporuka jednom tjedno.</p>
         <button id="all">⬇ Preuzmi sve u Excel</button></div>
       <div class="card"><h2>QR kodovi</h2><p class="small">Naljepnice vode na: <code>${h(qrUrl("K00001"))}</code></p>
@@ -982,6 +1170,42 @@ Nakon prve prijave: Postavke → upisati ime i promijeniti lozinku.</pre>
         flash(`Obrisano: ${name}.`); viewSettings().catch(showError);
       } catch (err) { showError(err); }
     }));
+    // oprema i prostor
+    const resFields = (fd) => {
+      const r = { name: fd.get("name").trim().replace(/\s+/g, " "), kind: fd.get("kind"), qty: Math.max(1, Math.round(Number(fd.get("qty")) || 1)), notes: (fd.get("notes") || "").trim() };
+      if (!r.name) throw new Error("Upišite naziv.");
+      return r;
+    };
+    const reloadRes = (msg) => { if (msg) flash(msg); viewSettings().then(() => { const c = $("#oprema"); if (c) c.scrollIntoView(); }).catch(showError); };
+    onSubmit($("#fRes"), async (fd) => {
+      const r = resFields(fd);
+      if (res.some((x) => x.name.toLowerCase() === r.name.toLowerCase())) throw new Error(`„${r.name}” već postoji na popisu.`);
+      await API.saveResource(null, r); reloadRes(`Dodano: ${r.name}.`);
+    });
+    $$("button[data-rt]").forEach((b) => (b.onclick = async () => {
+      try { await API.saveResource(Number(b.dataset.rt), { active: b.dataset.a === "1" }); reloadRes(); } catch (err) { showError(err); }
+    }));
+    $$("button[data-red]").forEach((b) => (b.onclick = () => {
+      const r = res.find((x) => x.id === Number(b.dataset.red)), tr = b.closest("tr");
+      tr.innerHTML = `<td colspan="2"><form class="ttedit"><div class="row resrow"><div><label>Naziv</label><input name="name" value="${h(r.name)}" required maxlength="120"></div>
+        <div style="flex:0 0 120px"><label>Vrsta</label>${kindSel(r.kind)}</div><div style="flex:0 0 80px"><label>Komada</label><input name="qty" type="number" min="1" max="99" value="${r.qty}"></div></div>
+        <label>Napomena</label><input name="notes" value="${h(r.notes || "")}">
+        <div class="row" style="margin-top:8px"><button type="button" class="sec" data-cancel>Odustani</button><button>Spremi</button></div></form></td>`;
+      const f = $("form", tr);
+      $("[data-cancel]", f).onclick = () => reloadRes();
+      onSubmit(f, async (fd) => {
+        const nr = resFields(fd);
+        if (res.some((x) => x.id !== r.id && x.name.toLowerCase() === nr.name.toLowerCase())) throw new Error(`„${nr.name}” već postoji na popisu.`);
+        await API.saveResource(r.id, nr); reloadRes(`Spremljeno: ${nr.name}.`);
+      });
+    }));
+    $$("button[data-rdel]").forEach((b) => (b.onclick = async () => {
+      try {
+        const name = b.dataset.n, n = await API.resourceUsage(Number(b.dataset.rdel));
+        if (!confirm(`Obrisati „${name}” s popisa opreme i prostora?` + (n ? `\n\nOdabrano je u ${n} projekt(a) — tamo će biti uklonjeno. Ako je samo privremeno nedostupno, radije ga sakrijte.` : ""))) return;
+        await API.deleteResource(Number(b.dataset.rdel)); reloadRes(`Obrisano: ${name}.`);
+      } catch (err) { showError(err); }
+    }));
     $("#out").onclick = async () => { await API.signOut(); go("#/login"); };
     $("#all").onclick = () => exportAll().catch(showError);
   }
@@ -1001,6 +1225,7 @@ Nakon prve prijave: Postavke → upisati ime i promijeniti lozinku.</pre>
         await viewCap(decodeURIComponent(m[1]));
       }
       else if ((m = path.match(/^\/p\/(\d+)$/))) await viewProject(Number(m[1]));
+      else if (path === "/plan") await viewPlan();
       else if (path === "/kondenzatori") await viewCaps();
       else if (path === "/naljepnice") await viewLabels();
       else if (path === "/ispis") await viewPrint();

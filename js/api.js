@@ -113,6 +113,34 @@
       ok(await sb.from("projects").update(fields).eq("id", id));
     },
 
+    // ---------------- oprema i prostor, plan ispitivanja
+    async resources(all) {
+      let q = sb.from("resources").select("*").order("kind").order("name");
+      if (!all) q = q.eq("active", true);
+      return ok(await q);
+    },
+    async saveResource(id, fields) {
+      if (id) ok(await sb.from("resources").update(fields).eq("id", id));
+      else ok(await sb.from("resources").insert(fields));
+    },
+    async deleteResource(id) {
+      ok(await sb.from("resources").delete().eq("id", id));
+    },
+    async resourceUsage(id) {
+      const r = await sb.from("project_resources").select("project_id", { count: "exact", head: true }).eq("resource_id", id);
+      if (r.error) throw new Error(r.error.message);
+      return r.count || 0;
+    },
+    // sve potrebe svih projekata [{project_id, resource_id, qty}]
+    async needs() {
+      return ok(await sb.from("project_resources").select("*"));
+    },
+    // potrebna oprema projekta: zamjenjuje se cijeli popis
+    async setProjectResources(pid, list) {
+      ok(await sb.from("project_resources").delete().eq("project_id", pid));
+      if (list.length) ok(await sb.from("project_resources").insert(list.map((x) => ({ project_id: pid, resource_id: x.resource_id, qty: x.qty || 1 }))));
+    },
+
     // ---------------- kondenzatori
     async cap(code) {
       return ok(await sb.from("caps_v").select("*").eq("code", code).maybeSingle());
@@ -240,6 +268,9 @@
     async renameTestType(id, oldName, newName, inHistory) {
       ok(await sb.from("test_types").update({ name: newName }).eq("id", id));
       if (inHistory) ok(await sb.from("events").update({ test_type: newName }).eq("kind", "pokus").eq("test_type", oldName));
+      // planirani pokusi u projektima prate novi naziv
+      const ps = ok(await sb.from("projects").select("id,planned_tests").contains("planned_tests", [oldName]));
+      for (const p of ps) ok(await sb.from("projects").update({ planned_tests: p.planned_tests.map((t) => (t === oldName ? newName : t)) }).eq("id", p.id));
     },
     // brisanje vrste ispitivanja; povijest kondenzatora čuva naziv kao tekst pa ostaje netaknuta
     async deleteTestType(id) {
