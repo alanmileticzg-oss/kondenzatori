@@ -261,6 +261,9 @@
     async addTestType(name) {
       ok(await sb.from("test_types").upsert({ name, active: true }, { onConflict: "name" }));
     },
+    async setTestFactor(id, factor) {
+      ok(await sb.from("test_types").update({ voltage_factor: factor }).eq("id", id));
+    },
     async setTestType(id, active) {
       ok(await sb.from("test_types").update({ active }).eq("id", id));
     },

@@ -100,7 +100,7 @@
   function page(html, narrow) {
     const me = API.me();
     const r = location.hash.split("?")[0];
-    const nav = [["#/", "Projekti"], ["#/plan", "Plan"], ["#/kondenzatori", "Kondenzatori"], ["#/naljepnice", "Naljepnice"], ["#/skeniraj", "Skeniranje"], ...(API.isAdmin() ? [["#/korisnici", "Korisnici"]] : []), ["#/postavke", "Postavke"]];
+    const nav = [["#/", "Projekti"], ["#/plan", "Plan"], ...(KM ? [["#/kompenzacija", "Kompenzacija"], ["#/oprema", "Oprema"]] : []), ["#/kondenzatori", "Kondenzatori"], ["#/naljepnice", "Naljepnice"], ["#/skeniraj", "Skeniranje"], ...(API.isAdmin() ? [["#/korisnici", "Korisnici"]] : []), ["#/postavke", "Postavke"]];
     let f = sessionStorage.getItem("flash"); sessionStorage.removeItem("flash");
     f = f ? JSON.parse(f) : null;
     document.body.className = "";
@@ -332,7 +332,7 @@
         ${kv(NP.extra, h(cap.extra))}
         ${cap.disposition ? kv("Završni korak", `${h(DISPOSITION[cap.disposition])} (${fmtD(cap.disposition_date)})${cap.location ? " — " + h(cap.location) : ""}`) : ""}
       </dl>
-      <p style="margin-top:12px"><a class="btn sec" href="#/k/${h(cap.code)}/uredi">✏️ Uredi podatke</a></p>
+      <p style="margin-top:12px"><a class="btn sec" href="#/k/${h(cap.code)}/uredi">✏️ Uredi podatke</a>${KM ? ` <a class="btn sec" href="#/kompenzacija?k=${encodeURIComponent(cap.code)}">🧮 Kompenzacija</a>` : ""}</p>
       ${photos.length ? `<div class="photos" style="margin-top:12px">${photos.map((p) => `<a href="${h(urls[p.path] || "#")}" target="_blank"><img src="${h(urls[p.path] || "")}" loading="lazy" alt=""></a>`).join("")}</div>` : ""}
       </div>
       ${open ? `
@@ -628,13 +628,15 @@
       : `<p class="muted small">Nema vrsta ispitivanja — dodajte ih u <a href="#/postavke">Postavkama</a>.</p>`;
   }
   function resPicker(resources, sel) {
-    const shown = resources.filter((r) => r.active || sel.has(r.id));
-    if (!shown.length) return `<p class="muted small">Popis opreme i prostora je prazan — dodajte ga u <a href="#/postavke">Postavke → Oprema i prostor</a>.</p>`;
-    return Object.entries(RKIND).map(([k, t]) => {
-      const rs = shown.filter((r) => r.kind === k);
+    const shown = resources.filter((r) => (r.active && r.in_plan !== false) || sel.has(r.id));
+    if (!shown.length) return `<p class="muted small">Popis opreme i prostora je prazan — dodajte ga na stranici <a href="#/oprema">Oprema</a>.</p>`;
+    const grp = (r) => (KM ? KM.groupOf(r) : r.kind);
+    const titles = KM ? KM.RGROUP : RKIND;
+    return Object.entries(titles).map(([k, t]) => {
+      const rs = shown.filter((r) => grp(r) === k);
       return rs.length ? `<div class="rgroup"><div class="rgl">${t}</div><div class="chips">${rs.map((r) => `<label class="chip" ${r.notes ? `title="${h(r.notes)}"` : ""}><input type="checkbox" name="res" value="${r.id}" ${sel.has(r.id) ? "checked" : ""}>${h(r.name)}${r.qty > 1
         ? ` <select name="rq_${r.id}" class="rq" title="Koliko komada treba (laboratorij ima ${r.qty})">${Array.from({ length: Math.max(r.qty, sel.get(r.id) || 1) }, (_, i) => `<option ${i + 1 === (sel.get(r.id) || 1) ? "selected" : ""}>${i + 1}</option>`).join("")}</select><span class="muted small">/${r.qty}</span>` : ""}</label>`).join("")}</div></div>` : "";
-    }).join("") + `<p class="muted small" style="margin:6px 0 0">Popis se uređuje u <a href="#/postavke">Postavke → Oprema i prostor</a>.</p>`;
+    }).join("") + `<p class="muted small" style="margin:6px 0 0">Popis se uređuje na stranici <a href="#/oprema">Oprema</a>.</p>`;
   }
   const resFromForm = (form) => $$("input[name=res]:checked", form).map((b) => ({ resource_id: Number(b.value), qty: Number((form.elements["rq_" + b.value] || {}).value || 1) }));
   const planFields = (p) => `<div class="row"><div class="planbox"><label>Planirani početak ispitivanja</label>${dateIn("planned_start", p.planned_start)}</div>
@@ -720,6 +722,7 @@
           ${planFields(p)}
           <label>Planirani pokusi</label>${testPicker(tests, p.planned_tests || [])}
           <label>Potrebna oprema i prostor</label>${resPicker(resources, myNeeds)}
+          ${KM ? KM.kompLine(p) : ""}
           <div id="planchk"></div>
           <p class="small" style="margin:8px 0 0"><a href="#/plan${p.planned_start ? "?od=" + p.planned_start : ""}">📅 Otvori plan svih projekata →</a></p></fieldset>
         <div class="row">${PSTEPS.map(([f, d, lbl]) => { const x = f === "invoiced" ? dis : "";
@@ -942,7 +945,9 @@
     const [caps, projects, events, res] = await Promise.all([API.caps({}), API.projects(), API.allEvents(), API.resources(true)]);
     const wb = XLSX.utils.book_new();
     sheet(wb, "Kondenzatori", EXPORT_COLS, caps); sheet(wb, "Projekti", PROJ_COLS, projects); sheet(wb, "Povijest", EV_COLS, events);
-    sheet(wb, "Oprema i prostor", [["Naziv", "name"], ["Vrsta", (r) => RKIND[r.kind]], ["Komada", "qty"], ["Napomena", "notes"], ["Aktivno", (r) => (r.active ? "da" : "ne")]], res);
+    sheet(wb, "Oprema i prostor", [["Naziv", "name"], ["Skupina", (r) => (KM ? KM.RGROUP[KM.groupOf(r)] : RKIND[r.kind])], ["Komada", "qty"],
+      ["Podaci", (r) => Object.entries(r.specs || {}).filter(([, v]) => v !== "").map(([k, v]) => `${k}=${v}`).join("; ")], ["Napomena", "notes"],
+      ["U planu", (r) => (r.in_plan === false ? "ne" : "da")], ["Aktivno", (r) => (r.active ? "da" : "ne")]], res);
     XLSX.writeFile(wb, `kondenzatori_sve_${stamp()}.xlsx`);
   }
   function exportCsv(rows) {
@@ -1108,9 +1113,8 @@ Nakon prve prijave: Postavke → upisati ime i promijeniti lozinku.</pre>
 
   // ------------------------------------------------------------------ postavke
   async function viewSettings() {
-    const [tests, res] = await Promise.all([API.testTypes(true), API.resources(true)]);
+    const tests = await API.testTypes(true);
     const me = API.me();
-    const kindSel = (cur) => `<select name="kind">${Object.entries(RKIND).map(([k, v]) => `<option value="${k}" ${k === cur ? "selected" : ""}>${v}</option>`).join("")}</select>`;
     page(`<h1>Postavke</h1>
       <div class="card"><h2>Moj račun</h2><p class="muted small">${h(me.email)}${API.isAdmin() ? ` · <span class="pill yes">administrator</span> · <a href="#/korisnici">Korisnici</a>` : ""}</p>
         <form id="fName"><label>Ime koje se prikazuje uz unose</label><div class="row"><input name="name" value="${h(me.name)}" required><button class="u">Spremi</button></div></form>
@@ -1118,21 +1122,13 @@ Nakon prve prijave: Postavke → upisati ime i promijeniti lozinku.</pre>
       <div class="card"><h2>Vrste ispitivanja</h2><p class="muted small">Nude se kao izbor kod upisa ispitivanja.
         <b>Sakrij</b> — vrsta se više ne nudi, ali ostaje u filtru popisa. <b>Obriši</b> — vrsta nestaje s popisa.
         Ni jedno ni drugo ne mijenja povijest kondenzatora: već upisana ispitivanja ostaju zapisana.
-        <b>Uredi</b> — promjena naziva (po želji i u dosadašnjim upisima).</p>
-        <table class="ttypes">${tests.map((t) => `<tr class="${t.active ? "" : "off"}"><td>${h(t.name)}${t.active ? "" : ' <span class="pill no">skriveno</span>'}</td>
-          <td class="nw" style="width:1%"><button class="sec" data-ed="${t.id}" data-n="${h(t.name)}">✏️ Uredi</button><button class="sec" data-t="${t.id}" data-a="${t.active ? 0 : 1}">${t.active ? "Sakrij" : "Ponovno prikaži"}</button>
+        <b>Uredi</b> — promjena naziva (po želji i u dosadašnjim upisima) i faktora napona za kalkulator kompenzacije (ispitni napon = faktor × U<sub>n</sub>).</p>
+        <table class="ttypes">${tests.map((t) => `<tr class="${t.active ? "" : "off"}"><td>${h(t.name)}${t.voltage_factor != null ? ` <span class="muted small">· ${String(t.voltage_factor).replace(".", ",")} × Un</span>` : ""}${t.active ? "" : ' <span class="pill no">skriveno</span>'}</td>
+          <td class="nw" style="width:1%"><button class="sec" data-ed="${t.id}" data-n="${h(t.name)}" data-vf="${t.voltage_factor == null ? "" : String(t.voltage_factor).replace(".", ",")}">✏️ Uredi</button><button class="sec" data-t="${t.id}" data-a="${t.active ? 0 : 1}">${t.active ? "Sakrij" : "Ponovno prikaži"}</button>
           <button class="danger" data-del="${t.id}" data-n="${h(t.name)}" title="Obriši">🗑 Obriši</button></td></tr>`).join("") || `<tr><td class="muted">Nema vrsta ispitivanja.</td></tr>`}</table>
         <form id="fAdd" style="margin-top:10px"><div class="row"><input name="name" placeholder="Nova vrsta ispitivanja" required><button class="u">Dodaj</button></div></form></div>
-      <div class="card" id="oprema"><h2>Oprema i prostor</h2><p class="muted small">Popis iz kojeg se na stranici projekta klikom odabire što ispitivanje treba.
-        <b>Komada</b> — koliko ih laboratorij ima: npr. 3 izvora mogu istodobno raditi za tri projekta, a četvrti bi bio preklapanje.
-        Prostor (kavez, ispitno polje…) obično ima 1 komad. <b>Sakrij</b> — više se ne nudi novim projektima.</p>
-        <table class="ttypes">${res.map((r) => `<tr class="${r.active ? "" : "off"}"><td><b>${h(r.name)}</b> <span class="pill ${r.kind === "prostor" ? "yes" : ""}">${RKIND[r.kind]}</span> <span class="muted small">${r.qty} kom.</span>${r.active ? "" : ' <span class="pill no">skriveno</span>'}
-            ${r.notes ? `<div class="muted small">${h(r.notes)}</div>` : ""}</td>
-          <td class="nw" style="width:1%"><button class="sec" data-red="${r.id}">✏️ Uredi</button><button class="sec" data-rt="${r.id}" data-a="${r.active ? 0 : 1}">${r.active ? "Sakrij" : "Ponovno prikaži"}</button>
-          <button class="danger" data-rdel="${r.id}" data-n="${h(r.name)}">🗑 Obriši</button></td></tr>`).join("") || `<tr><td class="muted">Popis je prazan.</td></tr>`}</table>
-        <form id="fRes" style="margin-top:10px"><div class="row resrow"><input name="name" placeholder="Naziv (npr. Izvor Belotti, VN kavez 1)" required>${kindSel("oprema")}
-          <input name="qty" type="number" min="1" max="99" value="1" title="Komada" style="flex:0 0 80px"><button class="u">Dodaj</button></div>
-          <input name="notes" placeholder="Napomena (neobavezno: podaci, lokacija…)" style="margin-top:6px"></form></div>
+      <div class="card"><h2>Oprema i prostor</h2><p class="muted small" style="margin-top:0">Izvori, prigušnice, transformatori, kondenzatori za dotjerivanje, prostor i ostala oprema — za plan ispitivanja i kalkulator kompenzacije.</p>
+        <a class="btn sec" href="#/oprema">Otvori popis opreme →</a></div>
       <div class="card"><h2>Sigurnosna kopija</h2><p class="muted small">Preuzmite sve podatke (kondenzatori, projekti, povijest) u Excel i spremite u OneDrive mapu — preporuka jednom tjedno.</p>
         <button id="all">⬇ Preuzmi sve u Excel</button></div>
       <div class="card"><h2>QR kodovi</h2><p class="small">Naljepnice vode na: <code>${h(qrUrl("K00001"))}</code></p>
@@ -1142,9 +1138,10 @@ Nakon prve prijave: Postavke → upisati ime i promijeniti lozinku.</pre>
     $$("button[data-t]").forEach((b) => (b.onclick = async () => { await API.setTestType(Number(b.dataset.t), b.dataset.a === "1"); viewSettings().catch(showError); }));
     $$("button[data-ed]").forEach((b) => (b.onclick = async () => {
       try {
-        const id = Number(b.dataset.ed), name = b.dataset.n, n = await API.testUsage(name);
+        const id = Number(b.dataset.ed), name = b.dataset.n, vf = b.dataset.vf, n = await API.testUsage(name);
         const tr = b.closest("tr");
         tr.innerHTML = `<td colspan="2"><form class="ttedit"><label>Naziv ispitivanja</label><input name="name" value="${h(name)}" required maxlength="100">
+          <label>Faktor napona za kalkulator kompenzacije (× U<sub>n</sub>, prazno = nije upisan)</label><input name="vf" value="${h(vf)}" inputmode="decimal" placeholder="npr. 1,1" style="max-width:10em">
           ${n ? `<label class="chk"><input type="checkbox" name="hist" checked> Promijeni naziv i u dosadašnjim upisima u povijesti kondenzatora (${n})</label>` : ""}
           <div class="row" style="margin-top:8px"><button type="button" class="sec" data-cancel>Odustani</button><button>Spremi</button></div></form></td>`;
         const f = $("form", tr), inp = $("input[name=name]", f);
@@ -1153,7 +1150,10 @@ Nakon prve prijave: Postavke → upisati ime i promijeniti lozinku.</pre>
         onSubmit(f, async (fd) => {
           const nn = fd.get("name").trim().replace(/\s+/g, " ");
           if (!nn) throw new Error("Upišite naziv.");
-          if (nn === name) return viewSettings().catch(showError);
+          const vfs = String(fd.get("vf") || "").trim(), nvf = vfs === "" ? null : num(vfs);
+          if (vfs !== "" && !(nvf > 0)) throw new Error("Faktor napona mora biti broj veći od 0 (npr. 1,1) ili prazno.");
+          if (vfs !== vf) await API.setTestFactor(id, nvf);
+          if (nn === name) { flash("Spremljeno."); return viewSettings().catch(showError); }
           if (tests.some((t) => t.id !== id && t.name.toLowerCase() === nn.toLowerCase())) throw new Error(`Vrsta „${nn}” već postoji.`);
           await API.renameTestType(id, name, nn, !!fd.get("hist"));
           flash(`Preimenovano: ${name} → ${nn}${fd.get("hist") ? ` (i u ${n} upisa u povijesti)` : ""}.`);
@@ -1170,47 +1170,14 @@ Nakon prve prijave: Postavke → upisati ime i promijeniti lozinku.</pre>
         flash(`Obrisano: ${name}.`); viewSettings().catch(showError);
       } catch (err) { showError(err); }
     }));
-    // oprema i prostor
-    const resFields = (fd) => {
-      const r = { name: fd.get("name").trim().replace(/\s+/g, " "), kind: fd.get("kind"), qty: Math.max(1, Math.round(Number(fd.get("qty")) || 1)), notes: (fd.get("notes") || "").trim() };
-      if (!r.name) throw new Error("Upišite naziv.");
-      return r;
-    };
-    const reloadRes = (msg) => { if (msg) flash(msg); viewSettings().then(() => { const c = $("#oprema"); if (c) c.scrollIntoView(); }).catch(showError); };
-    onSubmit($("#fRes"), async (fd) => {
-      const r = resFields(fd);
-      if (res.some((x) => x.name.toLowerCase() === r.name.toLowerCase())) throw new Error(`„${r.name}” već postoji na popisu.`);
-      await API.saveResource(null, r); reloadRes(`Dodano: ${r.name}.`);
-    });
-    $$("button[data-rt]").forEach((b) => (b.onclick = async () => {
-      try { await API.saveResource(Number(b.dataset.rt), { active: b.dataset.a === "1" }); reloadRes(); } catch (err) { showError(err); }
-    }));
-    $$("button[data-red]").forEach((b) => (b.onclick = () => {
-      const r = res.find((x) => x.id === Number(b.dataset.red)), tr = b.closest("tr");
-      tr.innerHTML = `<td colspan="2"><form class="ttedit"><div class="row resrow"><div><label>Naziv</label><input name="name" value="${h(r.name)}" required maxlength="120"></div>
-        <div style="flex:0 0 120px"><label>Vrsta</label>${kindSel(r.kind)}</div><div style="flex:0 0 80px"><label>Komada</label><input name="qty" type="number" min="1" max="99" value="${r.qty}"></div></div>
-        <label>Napomena</label><input name="notes" value="${h(r.notes || "")}">
-        <div class="row" style="margin-top:8px"><button type="button" class="sec" data-cancel>Odustani</button><button>Spremi</button></div></form></td>`;
-      const f = $("form", tr);
-      $("[data-cancel]", f).onclick = () => reloadRes();
-      onSubmit(f, async (fd) => {
-        const nr = resFields(fd);
-        if (res.some((x) => x.id !== r.id && x.name.toLowerCase() === nr.name.toLowerCase())) throw new Error(`„${nr.name}” već postoji na popisu.`);
-        await API.saveResource(r.id, nr); reloadRes(`Spremljeno: ${nr.name}.`);
-      });
-    }));
-    $$("button[data-rdel]").forEach((b) => (b.onclick = async () => {
-      try {
-        const name = b.dataset.n, n = await API.resourceUsage(Number(b.dataset.rdel));
-        if (!confirm(`Obrisati „${name}” s popisa opreme i prostora?` + (n ? `\n\nOdabrano je u ${n} projekt(a) — tamo će biti uklonjeno. Ako je samo privremeno nedostupno, radije ga sakrijte.` : ""))) return;
-        await API.deleteResource(Number(b.dataset.rdel)); reloadRes(`Obrisano: ${name}.`);
-      } catch (err) { showError(err); }
-    }));
     $("#out").onclick = async () => { await API.signOut(); go("#/login"); };
     $("#all").onclick = () => exportAll().catch(showError);
   }
 
   // ------------------------------------------------------------------ usmjeravanje
+  // modul opreme i kalkulatora kompenzacije (js/komp.js); bez njega aplikacija radi kao prije
+  const KM = window.KompModul ? window.KompModul({ h, $, $$, page, flash, showError, go, params, fmtD, today, API }) : null;
+
   async function route() {
     const path = (location.hash.replace(/^#/, "").split("?")[0]) || "/";
     if (!API.configured) return viewSetup();
@@ -1226,6 +1193,8 @@ Nakon prve prijave: Postavke → upisati ime i promijeniti lozinku.</pre>
       }
       else if ((m = path.match(/^\/p\/(\d+)$/))) await viewProject(Number(m[1]));
       else if (path === "/plan") await viewPlan();
+      else if (path === "/oprema" && KM) await KM.viewOprema();
+      else if (path === "/kompenzacija" && KM) await KM.viewKomp();
       else if (path === "/kondenzatori") await viewCaps();
       else if (path === "/naljepnice") await viewLabels();
       else if (path === "/ispis") await viewPrint();
