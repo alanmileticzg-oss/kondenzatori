@@ -171,3 +171,34 @@ table.occ td.part{background:#dbeafe;color:#0b5cab}table.occ td.full{background:
 .ps.occ-part{background:#dbeafe;color:#0b5cab}.ps.occ-full{background:#93c5fd;color:#0b3a75}.ps.occ-over{background:#d92d20;color:#fff}
 .planctl .row>div{flex:1 1 160px}
 @media(max-width:640px){table.gantt .pn{min-width:120px;max-width:150px}.resrow{flex-wrap:wrap}}
+/* oprema i kalkulator kompenzacije */
+.hint{font-size:13px;color:var(--mut);margin:4px 0 0}
+.bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.status{font-size:14px;color:var(--mut)}.status.bad,.bad{color:#b42318!important}
+.eqg h2{margin-bottom:4px}.eqg .hint{margin-bottom:8px}
+table.eq{font-size:13px;width:auto}table.eq th{white-space:normal;vertical-align:bottom;font-size:11px;text-transform:none}
+table.eq td{padding:2px 3px;vertical-align:middle}table.eq td.c{text-align:center}
+table.eq input,table.eq select{min-height:36px;padding:5px 7px;font-size:14px;border-color:transparent;background:#f3f5f8}
+table.eq input:focus,table.eq select:focus{border-color:var(--acc);background:#fff}
+table.eq input.numin{width:6.5em;text-align:right}table.eq input[type=checkbox]{width:auto;min-height:0}
+table.eq tr.off td{opacity:.55}
+button.x{border:0;background:none;color:var(--mut);padding:4px 10px;min-height:34px;font-weight:400;cursor:pointer}
+button.x:hover{color:var(--ink)}button.x.add{margin-top:6px;color:var(--acc);font-weight:600}
+.komp{display:grid;grid-template-columns:minmax(0,360px) minmax(0,1fr);gap:16px;align-items:start}
+@media(max-width:900px){.komp{grid-template-columns:minmax(0,1fr)}}
+.komp label{margin-top:10px}.komp details{margin-top:10px}.komp summary{cursor:pointer;font-weight:600;font-size:14px}
+.row2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px;align-items:end}
+.big{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));border-top:4px solid var(--ink)}
+.big div{padding:10px 14px 10px 0;border-bottom:1px solid var(--line)}
+.big b{display:block;font-weight:800;font-size:clamp(24px,3vw,34px);line-height:1.1;white-space:nowrap}
+.big span{font-size:13px;color:var(--mut)}
+.verdict{font-weight:800;font-size:18px;margin:0 0 12px}
+.meter{display:grid;grid-template-columns:8em minmax(0,1fr) 6.5em;gap:10px;align-items:center;font-size:14px;margin:6px 0}
+.meter i{display:block;height:12px;background:#eef0f3;position:relative}
+.meter i em{position:absolute;inset:0 auto 0 0;background:var(--ink)}.meter i em.r{background:#d92d20}
+.meter s{text-decoration:none;text-align:right;white-space:nowrap}
+.fig svg{display:block}
+td.n{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+table.alt tr[data-p]{cursor:pointer}table.alt tr.sel td{background:var(--acc2);font-weight:700}
+.kpup{margin-top:16px;padding-top:12px;border-top:1px solid var(--line)}
+.komprow{margin-top:10px;padding:9px 12px;border-radius:8px;background:#f1f3f6;font-size:14px}
