@@ -588,6 +588,11 @@
 
   // ------------------------------------------------------------------ plan ispitivanja: oprema, prostor, preklapanja
   const RKIND = { oprema: "Oprema", prostor: "Prostor" };
+  // poligoni (Test Bay 1 … 5): prostor s 1 komadom, bira se posebno u planu ispitivanja
+  const isBay = (r) => r.kind === "prostor" && /^test\s*bay\s*\d+/i.test(r.name);
+  const bayNo = (r) => Number((r.name.match(/\d+/) || [0])[0]);
+  const bayShort = (r) => "TB" + bayNo(r);
+  const byBay = (a, b) => bayNo(a) - bayNo(b);
   const addDays = (iso, n) => { const d = new Date(iso + "T00:00:00Z"); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
   const pEnd = (p) => p.planned_end || p.planned_start;   // bez završetka računa se samo dan početka
   const fmtRange = (a, b) => (!a ? "" : !b || a === b ? fmtD(a) : `${fmtD(a)} – ${fmtD(b)}`);
@@ -627,8 +632,14 @@
     return names.length ? `<div class="chips">${names.map((n) => `<label class="chip"><input type="checkbox" name="ptest" value="${h(n)}" ${sel.includes(n) ? "checked" : ""}>${h(n)}</label>`).join("")}</div>`
       : `<p class="muted small">Nema vrsta ispitivanja — dodajte ih u <a href="#/postavke">Postavkama</a>.</p>`;
   }
+  function bayPicker(resources, sel) {
+    const bays = resources.filter((r) => isBay(r) && (r.active || sel.has(r.id))).sort(byBay);
+    if (!bays.length) return `<p class="muted small">Poligoni Test Bay 1–5 još nisu u popisu — pokrenite <code>supabase/migracija_test_bay.sql</code> ili ih dodajte na stranici <a href="#/oprema">Oprema</a> (skupina Prostor, naziv „Test Bay 1” …).</p>`;
+    return `<div class="chips bays">${bays.map((r) => `<label class="chip bay" data-bay="${r.id}" ${r.notes ? `title="${h(r.notes)}"` : ""}><input type="checkbox" name="res" value="${r.id}" ${sel.has(r.id) ? "checked" : ""}>${h(r.name)}<span class="bayocc small"></span></label>`).join("")}</div>
+      <p class="muted small" style="margin:4px 0 0">Crveno = poligon je u odabranom razdoblju već zauzet drugim projektom.</p>`;
+  }
   function resPicker(resources, sel) {
-    const shown = resources.filter((r) => (r.active && r.in_plan !== false) || sel.has(r.id));
+    const shown = resources.filter((r) => !isBay(r) && ((r.active && r.in_plan !== false) || sel.has(r.id)));
     if (!shown.length) return `<p class="muted small">Popis opreme i prostora je prazan — dodajte ga na stranici <a href="#/oprema">Oprema</a>.</p>`;
     const grp = (r) => (KM ? KM.groupOf(r) : r.kind);
     const titles = KM ? KM.RGROUP : RKIND;
@@ -653,9 +664,20 @@
     const box = $("#planchk", form);
     // količina odabrana na padajućem izborniku sama označava opremu
     $$("select.rq", form).forEach((s) => s.addEventListener("change", () => { s.closest("label").querySelector("input").checked = true; }));
+    // poligoni zauzeti drugim aktivnim projektima u odabranom razdoblju
+    const markBays = (v) => $$("label.bay", form).forEach((l) => {
+      const rid = Number(l.dataset.bay), sp = l.querySelector(".bayocc");
+      const ok = v.planned_start && !(v.planned_end && v.planned_end < v.planned_start) && planActive(v);
+      const occ = !ok ? [] : ctx.projects.filter((p) => p.id !== v.id && planActive(p) && overlaps(p, v)
+        && ctx.needs.some((n) => n.project_id === p.id && n.resource_id === rid));
+      l.classList.toggle("busy", occ.length > 0);
+      sp.textContent = occ.length ? " · zauzet: " + occ.map((p) => p.name).join(", ") : "";
+      l.title = occ.length ? occ.map((p) => `${p.name} (${fmtPlan(p).replace(/<[^>]*>/g, "")})`).join("\n") : "";
+    });
     const run = () => {
       const v = { ...base, id: base.id || -1, planned_start: form.elements.planned_start.value || null, planned_end: form.elements.planned_end.value || null };
       for (const [f] of PSTEPS) if (form.elements[f]) v[f] = form.elements[f].checked;
+      markBays(v);
       if (v.planned_end && v.planned_start && v.planned_end < v.planned_start) { box.innerHTML = `<div class="pc bad">Završetak je prije početka.</div>`; return; }
       if (!v.planned_start) { box.innerHTML = `<div class="pc">Upišite planirani početak i završetak — tada se provjerava preklapanje opreme i prostora s drugim projektima.</div>`; return; }
       if (!planActive(v)) { box.innerHTML = `<div class="pc">Ispitivanja su završena — projekt više ne zauzima opremu ni prostor.</div>`; return; }
@@ -682,6 +704,9 @@
     // projekti kojima nedostaje opreme ili prostora zbog preklapanja
     const conf = findConflicts(rows, needs, resources), cby = new Map();
     conf.forEach((c) => c.items.forEach((i) => cby.set(i.p.id, [...(cby.get(i.p.id) || []), c])));
+    const bayRes = new Map(resources.filter(isBay).map((r) => [r.id, r]));
+    const bays = (pid) => needs.filter((n) => n.project_id === pid && bayRes.has(n.resource_id)).map((n) => bayRes.get(n.resource_id)).sort(byBay);
+    const bayTag = (pid) => { const b = bays(pid); return b.length ? ` <span class="baytag" title="${h(b.map((r) => r.name).join(", "))}">${b.map(bayShort).join(", ")}</span>` : ""; };
     const warn = (r) => (cby.has(r.id) ? ` <a class="cfw" href="#/plan?od=${cby.get(r.id)[0].from}" title="Preklapanje: ${h(cby.get(r.id).map((c) => `${c.res.name} (${fmtRange(c.from, c.to)})`).join("; "))}">⚠</a>` : "");
     page(`<div class="stats">${Object.entries(STATUS).map(([k, v]) => `<a class="stat" href="${k === "rezerviran" ? "#/naljepnice" : "#/kondenzatori?status=" + k}"><b>${tot[k]}</b><span>${v}</span></a>`).join("")}</div>
       <div class="tabs">${[["otvoreni", "Otvoreni"], ["nefakturirani", "Za fakturiranje"], ["fakturirani", "Fakturirani"], ["svi", "Svi"]]
@@ -689,7 +714,7 @@
       <div class="tablewrap"><table class="compact">
         <tr><th>Projekt</th><th>Stanje</th><th>Naručitelj</th><th class="hide-m">Nalog</th><th class="plan">Plan ispitivanja (od – do)</th><th>Kom.</th><th>Zaprim.</th><th>Ispit.</th><th>Završ.</th><th class="hide-m">Prvi dolazak</th><th class="hide-m">Isp. završena</th><th class="hide-m">DRAFT</th><th class="hide-m">Izvještaji</th><th>Fakturiran</th></tr>
         ${rows.map((r) => `<tr class="pr pr-${projState(r)}"><td><a href="#/p/${r.id}"><b>${h(r.name)}</b></a>${warn(r)}</td><td>${ppill(r)}</td><td>${h(r.client)}</td><td class="hide-m">${h(r.order_no)}</td>
-          <td class="plan${planCls(r)}">${fmtPlan(r)}</td><td class="num">${r.n}${+r.n_rez ? ` <span class="muted small">(+${r.n_rez} nalj.)</span>` : ""}</td><td class="num">${r.n_zap}</td><td class="num">${r.n_isp}</td><td class="num">${r.n_zav}</td>
+          <td class="plan${planCls(r)}">${fmtPlan(r)}${r.planned_start ? bayTag(r.id) : ""}</td><td class="num">${r.n}${+r.n_rez ? ` <span class="muted small">(+${r.n_rez} nalj.)</span>` : ""}</td><td class="num">${r.n_zap}</td><td class="num">${r.n_isp}</td><td class="num">${r.n_zav}</td>
           <td class="hide-m">${fmtD(r.first_arrival)}</td>${PSTEPS.map(([f, d], i) => `<td${i < 3 ? ' class="hide-m"' : ""}>${yes(r[f], fmtD(r[d]))}</td>`).join("")}</tr>`).join("")
           || `<tr><td colspan="14" class="muted">Nema projekata.</td></tr>`}
       </table></div>${legend()}${conf.length ? `<p class="small"><span class="cfw">⚠</span> projekt kojem zbog preklapanja nedostaje opreme ili prostora — <a href="#/plan">otvori plan</a></p>` : ""}
@@ -721,6 +746,7 @@
         <fieldset class="planset"><legend>Plan ispitivanja</legend>
           ${planFields(p)}
           <label>Planirani pokusi</label>${testPicker(tests, p.planned_tests || [])}
+          <label>Poligon (Test Bay)</label>${bayPicker(resources, myNeeds)}
           <label>Potrebna oprema i prostor</label>${resPicker(resources, myNeeds)}
           ${KM ? KM.kompLine(p) : ""}
           <div id="planchk"></div>
@@ -793,13 +819,14 @@
     const gantt = shownP.map((p) => {
       const st = projState(p), act = planActive(p);
       return `<tr><td class="pn"><a href="#/p/${p.id}" title="${h(tip(p))}"><b>${h(p.name)}</b></a>${cfP.has(p.id) && act ? ' <span class="cfw">⚠</span>' : ""}
-        <div class="muted small">${fmtPlan(p)}${(p.planned_tests || []).length ? " · " + h(p.planned_tests.join(", ")) : ""}</div></td>
+        <div class="muted small">${fmtPlan(p)}${needsOf(p.id).filter((n) => isBay(resById.get(n.resource_id))).map((n) => " · " + bayShort(resById.get(n.resource_id))).join("")}${(p.planned_tests || []).length ? " · " + h(p.planned_tests.join(", ")) : ""}</div></td>
         ${days.map((d) => { const on = d >= p.planned_start && d <= pEnd(p);
           return `<td class="g${dcls(d)}${on ? " on g-" + st : ""}${on && act && cfDay.has("p" + p.id + d) ? " cf" : ""}"${on ? ` title="${h(p.name)} · ${fmtD(d)}"` : ""}></td>`; }).join("")}</tr>`;
     }).join("");
     // zauzeće opreme / prostora po danima (računaju se samo projekti koji još nisu završili ispitivanja)
     const actP = projects.filter((p) => planActive(p) && inWin(p));
-    const usedRes = resources.filter((r) => actP.some((p) => needsOf(p.id).some((n) => n.resource_id === r.id)));
+    const usedRes = resources.filter((r) => (isBay(r) && r.active) || actP.some((p) => needsOf(p.id).some((n) => n.resource_id === r.id)))
+      .sort((a, b) => (isBay(b) - isBay(a)) || (isBay(a) ? byBay(a, b) : 0));
     const occ = usedRes.map((r) => {
       const users = actP.map((p) => ({ p, n: needsOf(p.id).find((n) => n.resource_id === r.id) })).filter((x) => x.n);
       return `<tr><td class="pn"><b>${h(r.name)}</b><div class="muted small">${RKIND[r.kind]} · ima ${r.qty} kom.</div></td>
