@@ -144,6 +144,10 @@ fieldset.planset legend{font-weight:700;color:#8a5a00;padding:0 6px}
 .chip input[type=checkbox]{width:auto;margin:0}
 .chip:has(input:checked){border-color:var(--acc);background:var(--acc2);color:var(--acc);font-weight:600}
 .chip select.rq{width:auto;padding:1px 4px;font-size:13px;border-radius:6px}
+.chip.bay.busy{border-color:#d93025;background:#fdecea;color:#a50e0e}
+.chip.bay.busy:has(input:checked){border-color:#d93025;background:#f8c9c4;color:#a50e0e}
+.bayocc{font-weight:400}
+.baytag{display:inline-block;margin-left:4px;padding:0 6px;border-radius:6px;background:#e8eefc;color:#1f4fbf;font-size:12px;font-weight:600;white-space:nowrap}
 .rgroup{margin-bottom:6px}.rgl{font-size:12px;color:var(--mut);text-transform:uppercase;letter-spacing:.03em;margin:4px 0}
 #planchk{margin-top:10px}
 .pc{padding:9px 12px;border-radius:8px;background:#f1f3f6;margin-top:6px;font-size:14px}
