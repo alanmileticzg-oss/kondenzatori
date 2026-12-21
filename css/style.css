@@ -212,3 +212,4 @@ button.kb{min-width:34px;min-height:34px;padding:4px 6px;border-radius:6px;backg
 button.kb.on{background:#d92d20;color:#fff;border-color:#d92d20;text-decoration:line-through}
 h3.kph{font-size:15px;margin:18px 0 6px}
 tr.tot td{background:#f1f3f6;font-weight:600}
+.rdot{display:inline-block;width:11px;height:11px;border-radius:3px;margin-right:6px;vertical-align:-1px}
