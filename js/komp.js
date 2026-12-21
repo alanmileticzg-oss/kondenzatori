@@ -270,16 +270,22 @@ window.KompModul = function (U) {
 
   // ------------------------------------------------------------------ prikaz rezultata i shema
   const conn = (a) => `${a.n > 1 ? a.n + " u seriji" : "1"}${a.m > 1 ? " × " + a.m + " grane" : ""}`;
-  const list = (c) => (c.length ? c.map((a) => `${esc(a.x.name)}: ${conn(a)}`).join("; ") : "—");
+  const list = (c) => (c.length ? c.map((a) => `${a.x.L ? dot(a.x) : ""}${esc(a.x.name)}: ${conn(a)}`).join("; ") : "—");
   const pct = (r) => nf(r * 100, 0) + " %";
   const SW = 'fill="none" stroke="currentColor" stroke-width="2"';
-  const symV = (x, y, t, red) => (t === "L" ? `<path d="M${x} ${y - 28}v4${"a6 6 0 0 1 0 12".repeat(4)}v4" ${SW}/>` : `<path d="M${x} ${y - 28}v23M${x - 12} ${y - 5}h24M${x - 12} ${y + 5}h24M${x} ${y + 5}v23" fill="none" stroke="${red ? "#e4002b" : "currentColor"}" stroke-width="${red ? 3 : 2}"/>`);
-  const symH = (x, y, t) => (t === "L" ? `<path d="M${x - 28} ${y}h4${"a6 6 0 0 1 12 0".repeat(4)}h4" ${SW}/>` : `<path d="M${x - 28} ${y}h23M${x - 5} ${y - 12}v24M${x + 5} ${y - 12}v24M${x + 5} ${y}h23" ${SW}/>`);
+  // boje prigušnica po tipu: kineske plavo, ostale redom iz palete
+  const RCOLS = ["#d97706", "#15803d", "#7c3aed", "#be185d", "#0e7490"], KIN = "#1d4ed8";
+  let RCOL = new Map();
+  const setRcol = (list) => { let i = 0; RCOL = new Map(list.map((x) => [x.id, /kine|kina|china|chinese/i.test(x.name) ? KIN : RCOLS[i++ % RCOLS.length]])); };
+  const rcol = (x) => RCOL.get(x.id) || "currentColor";
+  const dot = (x) => `<i class="rdot" style="background:${rcol(x)}"></i>`;
+  const symV = (x, y, t, red, col) => (t === "L" ? `<path d="M${x} ${y - 28}v4${"a6 6 0 0 1 0 12".repeat(4)}v4" fill="none" stroke="${col || "currentColor"}" stroke-width="2.5"/>` : `<path d="M${x} ${y - 28}v23M${x - 12} ${y - 5}h24M${x - 12} ${y + 5}h24M${x} ${y + 5}v23" fill="none" stroke="${red ? "#e4002b" : "currentColor"}" stroke-width="${red ? 3 : 2}"/>`);
+  const symH = (x, y, t, col) => (t === "L" ? `<path d="M${x - 28} ${y}h4${"a6 6 0 0 1 12 0".repeat(4)}h4" fill="none" stroke="${col || "currentColor"}" stroke-width="2.5"/>` : `<path d="M${x - 28} ${y}h23M${x - 5} ${y - 12}v24M${x + 5} ${y - 12}v24M${x + 5} ${y}h23" ${SW}/>`);
   const cfg = (a) => [a.n > 1 ? a.n + " u seriji" : "", a.m > 1 ? a.m + " paralelno" : ""].filter(Boolean).join(" × ") || "1 kom";
   function gInfo(a, t) {
     const nm = String(a.x.name), mt = t === "L" ? nm.match(/^(.*) \(odcjep ([^)]+)\)$/) : null;
     const val = t === "L" ? (mt ? mt[2] : nf(num(a.x.L), 4) + " mH") : nf(num(a.x.C), 4) + " µF";
-    return { t, n: a.n, m: a.m, l: [mt ? mt[1] : nm, val + " / kom", cfg(a)], no: pieceNos(a) };
+    return { t, n: a.n, m: a.m, l: [mt ? mt[1] : nm, val + " / kom", cfg(a)], no: pieceNos(a), col: t === "L" ? rcol(a.x) : "" };
   }
   // brojevi komada u grupi (prvi slobodni komadi tog tipa); redoslijed: grana po grana, u grani odozgo / slijeva
   const pieceNos = (a) => (a.x.free || []).slice(0, a.n * a.m);
@@ -308,11 +314,11 @@ window.KompModul = function (U) {
         const bxj = s0 + j * Pb, ys = yM - b.n * Us / 2; bx.push(bxj);
         g += `<path d="M${bxj} ${yT}V${ys}M${bxj} ${ys + b.n * Us}V${yB}" ${SW}/><circle cx="${bxj}" cy="${yT}" r="3.5" fill="currentColor"/><circle cx="${bxj}" cy="${yB}" r="3.5" fill="currentColor"/>`;
         for (let k = 0; k < b.n; k++) {
-          const yc = ys + Us / 2 + k * Us; g += symV(bxj, yc, b.t, b.red);
-          if (isL) { const no = b.no[j * b.n + k]; g += `<text x="${bxj + 12}" y="${yc - 3}" ${T11} font-weight="700">${no ? "#" + no : ""}</text><text x="${bxj + 12}" y="${yc + 11}" ${T11}>${nf(b.I, 2)} A</text>`; }
+          const yc = ys + Us / 2 + k * Us; g += symV(bxj, yc, b.t, b.red, b.col);
+          if (isL) { const no = b.no[j * b.n + k]; g += `<g fill="${b.col}"><text x="${bxj + 12}" y="${yc - 3}" font-size="11" font-weight="700">${no ? "#" + no : ""}</text><text x="${bxj + 12}" y="${yc + 11}" font-size="11">${nf(b.I, 2)} A</text></g>`; }
         }
       }
-      const cx = x + w / 2; b.l.forEach((t, i) => { if (t) g += `<text x="${cx}" y="${yB + 22 + i * 16}" text-anchor="middle" font-size="${i ? 12 : 13}" font-weight="${i ? 400 : 700}" fill="currentColor"${i ? ' opacity=".75"' : ""}>${esc(t)}</text>`; });
+      const cx = x + w / 2; b.l.forEach((t, i) => { if (t) g += `<text x="${cx}" y="${yB + 22 + i * 16}" text-anchor="middle" font-size="${i ? 12 : 13}" font-weight="${i ? 400 : 700}" fill="${b.col || "currentColor"}"${i ? ' opacity=".8"' : ""}>${esc(t)}</text>`; });
       x += w + 24;
     }
     const xL = Math.max(...bx), W = x + 10, H = yB + 74;
@@ -327,10 +333,10 @@ window.KompModul = function (U) {
       g += `<path d="M${xR} ${yT}H${xL}M${xb} ${yT}V${bankBot}M${xR} ${yT}V${bankBot}" ${SW}/>`; let ri = 0;
       for (const b of bg) for (let j = 0; j < b.m; j++, ri++) {
         const y = yT + ri * 36, s0 = xb + 20; g += `<path d="M${xb} ${y}H${s0}M${s0 + b.n * Us} ${y}H${xR}" ${SW}/>`;
-        for (let k = 0; k < b.n; k++) { const xc = s0 + Us / 2 + k * Us, no = b.no[j * b.n + k]; g += symH(xc, y, "L") + (no ? `<text x="${xc}" y="${y - 10}" text-anchor="middle" font-size="10" font-weight="700" fill="currentColor">#${no}</text>` : ""); }
-        g += `<text x="${s0}" y="${y + 15}" ${T11}>${nf(b.I, 2)} A</text>`;
+        for (let k = 0; k < b.n; k++) { const xc = s0 + Us / 2 + k * Us, no = b.no[j * b.n + k]; g += symH(xc, y, "L", b.col) + (no ? `<text x="${xc}" y="${y - 10}" text-anchor="middle" font-size="10" font-weight="700" fill="${b.col}">#${no}</text>` : ""); }
+        g += `<text x="${s0}" y="${y + 15}" font-size="11" fill="${b.col}">${nf(b.I, 2)} A</text>`;
       }
-      bankTxt.forEach((t, i) => (g += `<text x="${xb}" y="${bankBot + 38 + i * 16}" font-size="12" fill="currentColor">${esc(t)}</text>`));
+      bankTxt.forEach((t, i) => (g += `<text x="${xb}" y="${bankBot + 38 + i * 16}" font-size="12" font-weight="600" fill="${bg[i].col}">${esc(t)}</text>`));
     }
     return `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="Shema spoja">${g}</svg>`;
   }
@@ -347,7 +353,7 @@ window.KompModul = function (U) {
       for (let j = 0; j < a.m; j++) for (let k = 0; k < a.n; k++) {
         const pos = [a.m > 1 ? `grana ${j + 1}` : "", a.n > 1 ? `${k + 1}. u seriji` : ""].filter(Boolean).join(", ") || "—";
         Qsum += Uu * I;
-        rows.push(`<tr><td class="n">${++n}</td><td>${esc(mt ? mt[1] : a.x.name)}</td><td class="n">${no[j * a.n + k] ? "#" + no[j * a.n + k] : "—"}</td><td>${mt ? esc(mt[2]) : nf(num(a.x.L), 4) + " mH"}</td><td>${pos}</td>
+        rows.push(`<tr><td class="n">${++n}</td><td>${dot(a.x)}${esc(mt ? mt[1] : a.x.name)}</td><td class="n">${no[j * a.n + k] ? "#" + no[j * a.n + k] : "—"}</td><td>${mt ? esc(mt[2]) : nf(num(a.x.L), 4) + " mH"}</td><td>${pos}</td>
           <td class="n">${nf(Uu / 1e3, 2)} kV <span class="${rU > 1 ? "bad" : ""}">(${pct(rU)})</span></td><td class="n"><b>${nf(I, 2)} A</b> <span class="${rI > 1 ? "bad" : ""}">(${rI ? pct(rI) : "—"})</span></td><td class="n">${nf(Uu * I / 1e3, 1)}</td></tr>`);
       }
     }
@@ -398,6 +404,7 @@ window.KompModul = function (U) {
       });
     };
     applyBusy();
+    setRcol(base.reactors);
     const saved = proj && proj.komp && proj.komp.inp && !a.get("k") ? proj.komp : null;
     if (!cap && saved && saved.cap) cap = caps.find((c) => c.code === saved.cap) || null;
     if (!cap && caps.length) cap = caps.find((c) => c.capacitance_uf > 0 || c.power_kvar) || caps[0];
@@ -474,7 +481,7 @@ window.KompModul = function (U) {
       const meters = r.sr.map((s) => `<div class="meter"><span>${s.n}</span><i><em class="${s.r > 1 ? "r" : ""}" style="width:${Math.min(100, s.r * 100)}%"></em></i><s class="${s.r > 1 ? "bad" : ""}">${nf(s.v / s.d, s.u === "V" ? 0 : 2)} ${s.u}</s></div>`).join("");
       const rows = r.loads.map((l) => (l.k === "T"
         ? `<tr><td>${/transformator/i.test(l.tc.t.name) ? "" : "Transformator "}${esc(l.tc.t.name)}</td><td>${l.tc.k > 1 ? (l.tc.ser ? l.tc.k + " kom, sekundari u seriji" : l.tc.k + " paralelno") : "1"} · ${nf(l.tc.U1, 0)}/${nf(l.tc.U2, 0)} V</td><td class="n">${l.tc.k}</td><td class="n">${nf(l.Uu, 0)} V <span class="${l.rU > 1 ? "bad" : ""}">(${pct(l.rU)})</span></td><td class="n">${nf(l.Iu, 2)} A <span class="${l.rI > 1 ? "bad" : ""}">(${pct(l.rI)})</span></td></tr>`
-        : `<tr><td>${l.k === "L" ? (/prigušnic/i.test(l.a.x.name) ? "" : "Prigušnica ") : /kondenzator/i.test(l.a.x.name) ? "" : "Kondenzator "}${esc(l.a.x.name)}</td><td>${conn(l.a)}${pnTxt(l.a, " · ")}</td><td class="n">${l.a.n * l.a.m}</td><td class="n">${nf(l.Uu / 1e3, 2)} kV <span class="${l.rU > 1 ? "bad" : ""}">(${pct(l.rU)})</span></td><td class="n">${nf(l.Iu, 2)} A <span class="${l.rI > 1 ? "bad" : ""}">(${l.rI ? pct(l.rI) : "—"})</span></td></tr>`)).join("");
+        : `<tr><td>${l.k === "L" ? dot(l.a.x) : ""}${l.k === "L" ? (/prigušnic/i.test(l.a.x.name) ? "" : "Prigušnica ") : /kondenzator/i.test(l.a.x.name) ? "" : "Kondenzator "}${esc(l.a.x.name)}</td><td>${conn(l.a)}${pnTxt(l.a, " · ")}</td><td class="n">${l.a.n * l.a.m}</td><td class="n">${nf(l.Uu / 1e3, 2)} kV <span class="${l.rU > 1 ? "bad" : ""}">(${pct(l.rU)})</span></td><td class="n">${nf(l.Iu, 2)} A <span class="${l.rI > 1 ? "bad" : ""}">(${l.rI ? pct(l.rI) : "—"})</span></td></tr>`)).join("");
       const ch = Math.abs(r.net) < 0.02 * r.S ? "praktički potpuno kompenzirano" : r.net > 0 ? "izvor vidi kapacitivno opterećenje" : "izvor vidi induktivno opterećenje";
       const extra = (r.tc ? `<p class="hint">Na sekundaru transformatora ${nf(r.Us, 0)} V i ${nf(r.Is, 2)} A; izvor daje ${nf(r.Up, 0)} V i ${nf(r.Ip, 2)} A.</p>` : "")
         + (r.mode === "ser" ? `<p class="hint">Napon na prigušnicama ${nf(r.Ub / 1e3, 2)} kV, struja kroz krug ${nf(r.I, 2)} A. Rezonantna frekvencija ${nf(1 / (2 * Math.PI * Math.sqrt(r.Ct / (r.B * R.c.w))), 2)} Hz.</p>` : "");
@@ -502,7 +509,7 @@ window.KompModul = function (U) {
       const item = (x) => {
         const b = new Set(busyOf(x)), q = qOf(x); let bt = "";
         for (let i = 1; i <= q; i++) bt += `<button type="button" class="kb${b.has(i) ? " on" : ""}" data-r="${x.id}" data-i="${i}" aria-pressed="${b.has(i)}" title="${h(x.name)} — komad ${i}: ${b.has(i) ? "zauzet" : "slobodan"}">${i}</button>`;
-        return `<div class="kbi"><div class="kbn">${h(x.name)} <span class="muted small">· slobodno ${q - b.size}/${q}</span></div><div class="kbs">${bt}</div></div>`;
+        return `<div class="kbi"><div class="kbn">${base.reactors.includes(x) ? dot(x) : ""}${h(x.name)} <span class="muted small">· slobodno ${q - b.size}/${q}</span></div><div class="kbs">${bt}</div></div>`;
       };
       $("#kpbzl").innerHTML = BG.map(([k, t]) => {
         const L = base[k]; if (!L.length) return "";
