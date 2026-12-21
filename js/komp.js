@@ -31,6 +31,10 @@ window.KompModul = function (U) {
   ];
   const groupOf = (r) => (r.kind === "prostor" ? "prostor" : r.calc || "ostalo");
   const RGROUP = Object.fromEntries(GROUPS.map((g) => [g.key, g.title]));
+  const BKEY = "kondenzatori.komp.zauzeto";
+  const addDays = (iso, n) => { const d = new Date(iso + "T00:00:00Z"); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+  // polje za datum dd.mm.yyyy — isti oblik kao u aplikaciji (app.js obrađuje upis i kalendar), ISO datum u skrivenom polju name
+  const dateIn = (name, iso) => `<span class="dfield"><input type="text" class="dtext" value="${fmtD(iso)}" placeholder="dd.mm.yyyy" inputmode="decimal" autocomplete="off"><span class="dpick" aria-hidden="true">📅</span><input type="date" class="dnat" tabindex="-1" aria-label="Kalendar" value="${iso || ""}"><input type="hidden" name="${name}" value="${iso || ""}"></span>`;
 
   // ------------------------------------------------------------------ stranica Oprema
   const pick = (r) => ({ name: r.name, kind: r.kind, calc: r.calc || null, specs: r.specs || {}, qty: Number(r.qty) || 1, notes: r.notes || "", active: r.active !== false, in_plan: r.in_plan !== false });
@@ -185,7 +189,7 @@ window.KompModul = function (U) {
     const L = sel === "auto" || sel === "none" ? [null] : []; if (sel === "none") return L;
     S.transformers.forEach((t, i) => {
       if (sel !== "auto" && +sel !== i) return;
-      const U1 = num(t.U1), I1 = num(t.I1), q = Math.max(1, Math.floor(num(t.qty)) || 1); if (!(U1 > 0)) return;
+      const U1 = num(t.U1), I1 = num(t.I1), q = Math.floor(num(t.qty)); if (!(U1 > 0) || q < 1) return;   // q = slobodnih komada
       for (const U2 of String(t.U2 || "").split(/[;\s]+/).map(num).filter((x) => x > 0)) {
         const I2 = num(t.I2) || (I1 ? U1 * I1 / U2 : 0);
         for (let k = 1; k <= q; k++) { L.push({ t, U1, I1, U2, I2, k, ser: false }); if (k > 1 && t.ser === "ser") L.push({ t, U1, I1, U2, I2, k, ser: true }); }
@@ -232,9 +236,10 @@ window.KompModul = function (U) {
     const Cd = num(I.c) * 1e-6, Un = num(I.un), f = num(I.fr), k = num(I.k);
     const Ut = (num(I.ut) || k * Un) * 1e3, src = S.sources[I.src];
     if (!(Cd > 0 && Ut > 0 && f > 0)) return { err: "Upišite kapacitet, napon i frekvenciju." };
-    const TC = tcList(S, I.trf);
-    if (I.trf !== "auto" && I.trf !== "none" && !TC.length) return { err: "Odabrani transformator nema ispravno upisan U1 i U2." };
+    const TC = tcList(S, I.trf), tSel = S.transformers[I.trf];
+    if (I.trf !== "auto" && I.trf !== "none" && !TC.length) return { err: tSel && num(tSel.qty) < 1 ? `Svi komadi transformatora „${tSel.name}” označeni su kao zauzeti.` : "Odabrani transformator nema ispravno upisan U1 i U2." };
     if (!src) return { err: "Na popisu opreme nema aktivnog izvora — dodajte ga na stranici Oprema." };
+    if (num(src.qty) < 1) return { err: `Svi komadi izvora „${src.name}” označeni su kao zauzeti — odaberite drugi izvor ili oslobodite komad u „Zauzeta oprema”.` };
     const w = 2 * Math.PI * f, c = { Cd, Ut, w, src, mg: 1 - num(I.mg) / 100 };
     if (c.mg <= 0) c.mg = 1;
     const R = combos(opts(S.reactors, Ut, 1), 80000), KK = capList(S, Ut, w);
@@ -274,27 +279,38 @@ window.KompModul = function (U) {
   function gInfo(a, t) {
     const nm = String(a.x.name), mt = t === "L" ? nm.match(/^(.*) \(odcjep ([^)]+)\)$/) : null;
     const val = t === "L" ? (mt ? mt[2] : nf(num(a.x.L), 4) + " mH") : nf(num(a.x.C), 4) + " µF";
-    return { t, n: a.n, m: a.m, l: [mt ? mt[1] : nm, val + " / kom", cfg(a)] };
+    return { t, n: a.n, m: a.m, l: [mt ? mt[1] : nm, val + " / kom", cfg(a)], no: pieceNos(a) };
   }
+  // brojevi komada u grupi (prvi slobodni komadi tog tipa); redoslijed: grana po grana, u grani odozgo / slijeva
+  const pieceNos = (a) => (a.x.free || []).slice(0, a.n * a.m);
+  // struja kroz jednu prigušnicu grupe a (sve prigušnice jedne grane vode istu struju)
+  const ipc = (a, r, w) => r.Ub / (a.n * w * num(a.x.L) * 1e-3);
   const tw = (s) => String(s).length * 6.9;
   function schem(r, R) {
     const Us = 56, P = 56, yT = 40;
     const vg = [{ t: "C", n: 1, m: 1, red: 1, l: ["Uzorak", nf(R.c.Cd * 1e6, 4) + " µF", ""] }, ...r.kc.map((a) => gInfo(a, "C")), ...(r.mode === "par" ? r.rc.map((a) => gInfo(a, "L")) : [])];
-    const bg = r.mode === "ser" ? r.rc.map((a) => gInfo(a, "L")) : [];
+    vg.forEach((b, i) => { if (b.t === "L") b.I = ipc(r.rc[i - 1 - r.kc.length], r, R.c.w); });
+    const bg = r.mode === "ser" ? r.rc.map((a) => Object.assign(gInfo(a, "L"), { I: ipc(a, r, R.c.w) })) : [];
     const rows = bg.reduce((s, b) => s + b.m, 0), maxNb = Math.max(0, ...bg.map((b) => b.n));
     const TL = r.tc ? [r.tc.t.name, `${nf(r.tc.U1, 0)}/${nf(r.tc.U2 * (r.tc.ser ? r.tc.k : 1), 0)} V`, r.tc.k > 1 ? (r.tc.ser ? r.tc.k + " kom, sek. u seriji" : r.tc.k + " paralelno") : "1 kom"] : [];
     const tcx = r.tc ? Math.max(135, 50 + 45 + Math.max(...TL.map(tw)) / 2) : 0, O = r.tc ? tcx + 15 - 40 : 0, xb = 100 + O, xR = xb + 40 + maxNb * Us, bankBot = yT + Math.max(0, rows - 1) * 36;
     const bankTxt = bg.map((b) => `${b.l[0]}, ${b.l[1]}: ${b.l[2]}`);
     const x0 = r.mode === "ser" ? Math.max(xR + 50, xb + Math.max(0, ...bankTxt.map(tw)) + 30) : 130 + O;
     const maxN = Math.max(...vg.map((b) => b.n));
-    const yB = Math.max(yT + maxN * Us + 40, 180, r.mode === "ser" ? bankBot + 30 + bankTxt.length * 16 + 20 : 0), yM = (yT + yB) / 2;
+    const yB = Math.max(yT + maxN * Us + 40, 180, r.mode === "ser" ? bankBot + 38 + bankTxt.length * 16 + 20 : 0), yM = (yT + yB) / 2;
     let g = "", x = x0; const bx = [];
+    const T11 = 'font-size="11" fill="currentColor"';
     for (const b of vg) {
-      const w = Math.max((b.m - 1) * P + 30, ...b.l.map(tw)) + 10, s0 = x + (w - (b.m - 1) * P) / 2;
+      // uz svaku prigušnicu desno: broj komada i struja
+      const isL = b.t === "L", Pb = isL ? 104 : P, lab = isL ? 62 : 0;
+      const w = Math.max((b.m - 1) * Pb + 30 + lab, ...b.l.map(tw)) + 10, s0 = x + (w - (b.m - 1) * Pb - lab) / 2;
       for (let j = 0; j < b.m; j++) {
-        const bxj = s0 + j * P, ys = yM - b.n * Us / 2; bx.push(bxj);
+        const bxj = s0 + j * Pb, ys = yM - b.n * Us / 2; bx.push(bxj);
         g += `<path d="M${bxj} ${yT}V${ys}M${bxj} ${ys + b.n * Us}V${yB}" ${SW}/><circle cx="${bxj}" cy="${yT}" r="3.5" fill="currentColor"/><circle cx="${bxj}" cy="${yB}" r="3.5" fill="currentColor"/>`;
-        for (let k = 0; k < b.n; k++) g += symV(bxj, ys + Us / 2 + k * Us, b.t, b.red);
+        for (let k = 0; k < b.n; k++) {
+          const yc = ys + Us / 2 + k * Us; g += symV(bxj, yc, b.t, b.red);
+          if (isL) { const no = b.no[j * b.n + k]; g += `<text x="${bxj + 12}" y="${yc - 3}" ${T11} font-weight="700">${no ? "#" + no : ""}</text><text x="${bxj + 12}" y="${yc + 11}" ${T11}>${nf(b.I, 2)} A</text>`; }
+        }
       }
       const cx = x + w / 2; b.l.forEach((t, i) => { if (t) g += `<text x="${cx}" y="${yB + 22 + i * 16}" text-anchor="middle" font-size="${i ? 12 : 13}" font-weight="${i ? 400 : 700}" fill="currentColor"${i ? ' opacity=".75"' : ""}>${esc(t)}</text>`; });
       x += w + 24;
@@ -311,19 +327,42 @@ window.KompModul = function (U) {
       g += `<path d="M${xR} ${yT}H${xL}M${xb} ${yT}V${bankBot}M${xR} ${yT}V${bankBot}" ${SW}/>`; let ri = 0;
       for (const b of bg) for (let j = 0; j < b.m; j++, ri++) {
         const y = yT + ri * 36, s0 = xb + 20; g += `<path d="M${xb} ${y}H${s0}M${s0 + b.n * Us} ${y}H${xR}" ${SW}/>`;
-        for (let k = 0; k < b.n; k++) g += symH(s0 + Us / 2 + k * Us, y, "L");
+        for (let k = 0; k < b.n; k++) { const xc = s0 + Us / 2 + k * Us, no = b.no[j * b.n + k]; g += symH(xc, y, "L") + (no ? `<text x="${xc}" y="${y - 10}" text-anchor="middle" font-size="10" font-weight="700" fill="currentColor">#${no}</text>` : ""); }
+        g += `<text x="${s0}" y="${y + 15}" ${T11}>${nf(b.I, 2)} A</text>`;
       }
-      bankTxt.forEach((t, i) => (g += `<text x="${xb}" y="${bankBot + 30 + i * 16}" font-size="12" fill="currentColor">${esc(t)}</text>`));
+      bankTxt.forEach((t, i) => (g += `<text x="${xb}" y="${bankBot + 38 + i * 16}" font-size="12" fill="currentColor">${esc(t)}</text>`));
     }
     return `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="Shema spoja">${g}</svg>`;
+  }
+  // brojevi korištenih komada (samo za opremu s više komada)
+  const pnTxt = (a, pre) => { const p = pieceNos(a); return p.length && a.x.qtyAll > 1 ? `${pre}kom. ${p.join(", ")}` : ""; };
+  // struja i napon svake pojedine prigušnice
+  function reactorTable(r, R) {
+    if (!r.rc.length) return "";
+    const rows = []; let n = 0, Isum = 0, Qsum = 0;
+    for (const a of r.rc) {
+      const I = ipc(a, r, R.c.w), Uu = r.Ub / a.n, no = pieceNos(a), mt = String(a.x.name).match(/^(.*) \(odcjep ([^)]+)\)$/);
+      const rU = Uu / (num(a.x.U) * 1e3), rI = num(a.x.I) ? I / num(a.x.I) : 0;
+      Isum += a.m * I;
+      for (let j = 0; j < a.m; j++) for (let k = 0; k < a.n; k++) {
+        const pos = [a.m > 1 ? `grana ${j + 1}` : "", a.n > 1 ? `${k + 1}. u seriji` : ""].filter(Boolean).join(", ") || "—";
+        Qsum += Uu * I;
+        rows.push(`<tr><td class="n">${++n}</td><td>${esc(mt ? mt[1] : a.x.name)}</td><td class="n">${no[j * a.n + k] ? "#" + no[j * a.n + k] : "—"}</td><td>${mt ? esc(mt[2]) : nf(num(a.x.L), 4) + " mH"}</td><td>${pos}</td>
+          <td class="n">${nf(Uu / 1e3, 2)} kV <span class="${rU > 1 ? "bad" : ""}">(${pct(rU)})</span></td><td class="n"><b>${nf(I, 2)} A</b> <span class="${rI > 1 ? "bad" : ""}">(${rI ? pct(rI) : "—"})</span></td><td class="n">${nf(Uu * I / 1e3, 1)}</td></tr>`);
+      }
+    }
+    return `<h3 class="kph">Struja kroz svaku prigušnicu</h3>
+      <div class="tablewrap"><table><thead><tr><th>#</th><th>Prigušnica</th><th>Komad</th><th>Induktivitet</th><th>Položaj</th><th>U (od nazivnog)</th><th>I (od nazivne)</th><th>Q<sub>L</sub> [kvar]</th></tr></thead>
+      <tbody>${rows.join("")}<tr class="tot"><td></td><td colspan="5">Ukupno ${n} kom — ${r.mode === "par" ? "struja svih prigušnica (zbroj grana)" : "struja kroz krug"}</td><td class="n"><b>${nf(Isum, 2)} A</b></td><td class="n">${nf(Qsum / 1e3, 1)}</td></tr></tbody></table></div>
+      <p class="hint">Sve prigušnice u istoj grani vode istu struju. „Komad” = redni broj komada tog tipa (prvi slobodni, bez onih označenih kao zauzeti).</p>`;
   }
   // kratki opis varijante (za projekt i potvrdu)
   const varText = (r, R) => [
     r.mode === "par" ? "paralelna kompenzacija" : "serijska rezonancija",
     `${R.src.name}${r.units > 1 ? " ×" + r.units : ""}`,
     r.tc ? "trafo " + tcName(r.tc) : "",
-    r.rc.length ? r.rc.map((a) => `${a.x.name}: ${conn(a)}`).join("; ") : "bez prigušnica",
-    r.kc.length ? "dodatno: " + r.kc.map((a) => `${a.x.name}: ${conn(a)}`).join("; ") : "",
+    r.rc.length ? r.rc.map((a) => `${a.x.name}: ${conn(a)}${pnTxt(a, " — ")}, ${nf(ipc(a, r, R.c.w), 2)} A/kom`).join("; ") : "bez prigušnica",
+    r.kc.length ? "dodatno: " + r.kc.map((a) => `${a.x.name}: ${conn(a)}${pnTxt(a, " — ")}`).join("; ") : "",
     `S izvora ${nf(r.S / 1e3, 1)} kVA`,
   ].filter(Boolean).join(" · ");
 
@@ -336,10 +375,29 @@ window.KompModul = function (U) {
     let proj = null, caps = [];
     if (pid) { [proj, caps] = await Promise.all([API.project(pid), API.caps({ project: pid })]); caps = caps.filter((c) => c.status !== "rezerviran"); }
     const act = res.filter((r) => r.active && r.calc);
-    const S = {};
+    const S = {}, base = {};
     for (const [k, c] of [["reactors", "reactor"], ["caps", "cap"], ["sources", "source"], ["transformers", "transformer"]])
-      S[k] = act.filter((r) => r.calc === c).map((r) => ({ ...(r.specs || {}), id: r.id, name: r.name, qty: r.qty }));
+      base[k] = act.filter((r) => r.calc === c).map((r) => ({ ...(r.specs || {}), id: r.id, name: r.name, qty: r.qty }));
     S.tests = tests.map((t) => ({ name: t.name, k: t.voltage_factor == null ? "" : String(t.voltage_factor).replace(".", ",") }));
+    // zauzeta oprema: označeni komadi (brojevi 1…Kom) ne ulaze u proračun; pamti se u ovom pregledniku
+    let busy = {};
+    try { busy = JSON.parse(localStorage.getItem(BKEY) || "{}") || {}; } catch (_) { busy = {}; }
+    const allEq = () => [...base.sources, ...base.reactors, ...base.transformers, ...base.caps];
+    const qOf = (x) => Math.max(0, Math.floor(num(x.qty)));
+    const busyOf = (x) => (busy[x.id] || []).filter((i) => i <= qOf(x));
+    const saveBusy = () => {
+      const ids = new Set(allEq().map((x) => String(x.id)));
+      for (const k of Object.keys(busy)) if (!ids.has(k) || !busy[k].length) delete busy[k];
+      try { localStorage.setItem(BKEY, JSON.stringify(busy)); } catch (_) { /* bez spremanja */ }
+    };
+    const applyBusy = () => {
+      for (const k of ["reactors", "caps", "sources", "transformers"]) S[k] = base[k].map((x) => {
+        const b = new Set(busyOf(x)), q = qOf(x), free = [];
+        for (let i = 1; i <= q; i++) if (!b.has(i)) free.push(i);
+        return { ...x, qty: free.length, qtyAll: q, free };
+      });
+    };
+    applyBusy();
     const saved = proj && proj.komp && proj.komp.inp && !a.get("k") ? proj.komp : null;
     if (!cap && saved && saved.cap) cap = caps.find((c) => c.code === saved.cap) || null;
     if (!cap && caps.length) cap = caps.find((c) => c.capacitance_uf > 0 || c.power_kvar) || caps[0];
@@ -366,6 +424,12 @@ window.KompModul = function (U) {
         <label>Source / Izvor</label><select id="kp_src">${S.sources.map((s, i) => `<option value="${i}">${h(s.name)}</option>`).join("") || '<option value="">— nema izvora —</option>'}</select>
         <label>Transformer / Međutransformator</label><select id="kp_trf"><option value="auto">Automatski — po potrebi</option><option value="none">Bez transformatora</option>${S.transformers.map((t, i) => `<option value="${i}">${h(t.name)}</option>`).join("")}</select>
         <label>Spoj kompenzacije</label><select id="kp_mode"><option value="obje">Obje varijante — predloži bolju</option><option value="par">Paralelna (prigušnice uz uzorak)</option><option value="ser">Serijska rezonancija</option></select>
+        <details id="kpbz" class="kbz"${Object.keys(busy).length ? " open" : ""}><summary>Zauzeta oprema <span id="kpbzn" class="muted"></span></summary>
+          <p class="hint">Kliknite komade koji su zauzeti ili nedostupni — kalkulator ih ne koristi, a u rezultatu se navode brojevi slobodnih komada. Oznake se pamte u ovom pregledniku.</p>
+          <div class="row2"><div><label>Od</label>${dateIn("bz_od", proj && proj.planned_start)}</div><div><label>Do</label>${dateIn("bz_do", proj && (proj.planned_end || proj.planned_start))}</div></div>
+          <div class="bar" style="margin-top:8px"><button type="button" class="sec" id="kpbzplan">📅 Označi prema planu</button><button type="button" class="x" id="kpbzclr">Očisti sve</button></div>
+          <p class="hint" id="kpbzp"></p>
+          <div id="kpbzl"></div></details>
         <p class="small" style="margin:14px 0 0"><a href="#/oprema">⚙ Uredi opremu (prigušnice, izvori, trafoi, kondenzatori)</a></p>
       </form>
       <div class="card" id="kpres" aria-live="polite"></div></div>
@@ -402,7 +466,7 @@ window.KompModul = function (U) {
     const show = () => {
       const R = last, box = $("#kpres");
       if (R.err) { box.innerHTML = `<p class="verdict">${h(R.err)}</p>`; $("#kpalt").innerHTML = ""; $("#kpcnt").textContent = ""; return; }
-      const r = R.top[pick];
+      const r = R.top[pick], nb = nBusy();
       const head = `<div class="big"><div><b>${nf(R.Ut / 1e3, 2)} kV</b><span>ispitni napon (${nf(R.Ut / 1e3 / R.Un, 2)}×Un)</span></div><div><b>${nf(R.Id, 2)} A</b><span>struja uzorka</span></div><div><b>${nf(R.Qd / 1e3, 1)} kvar</b><span>jalova snaga uzorka</span></div></div>`;
       if (!r) { box.innerHTML = head + '<p class="verdict bad">Nema nijedne kombinacije.</p>'; $("#kpalt").innerHTML = ""; return; }
       const uq = (r.tc ? ` Preko transformatora ${esc(tcName(r.tc))}.` : "") + (r.units > 1 ? ` Potrebno ${r.units} izvora paralelno.` : "");
@@ -410,7 +474,7 @@ window.KompModul = function (U) {
       const meters = r.sr.map((s) => `<div class="meter"><span>${s.n}</span><i><em class="${s.r > 1 ? "r" : ""}" style="width:${Math.min(100, s.r * 100)}%"></em></i><s class="${s.r > 1 ? "bad" : ""}">${nf(s.v / s.d, s.u === "V" ? 0 : 2)} ${s.u}</s></div>`).join("");
       const rows = r.loads.map((l) => (l.k === "T"
         ? `<tr><td>${/transformator/i.test(l.tc.t.name) ? "" : "Transformator "}${esc(l.tc.t.name)}</td><td>${l.tc.k > 1 ? (l.tc.ser ? l.tc.k + " kom, sekundari u seriji" : l.tc.k + " paralelno") : "1"} · ${nf(l.tc.U1, 0)}/${nf(l.tc.U2, 0)} V</td><td class="n">${l.tc.k}</td><td class="n">${nf(l.Uu, 0)} V <span class="${l.rU > 1 ? "bad" : ""}">(${pct(l.rU)})</span></td><td class="n">${nf(l.Iu, 2)} A <span class="${l.rI > 1 ? "bad" : ""}">(${pct(l.rI)})</span></td></tr>`
-        : `<tr><td>${l.k === "L" ? (/prigušnic/i.test(l.a.x.name) ? "" : "Prigušnica ") : /kondenzator/i.test(l.a.x.name) ? "" : "Kondenzator "}${esc(l.a.x.name)}</td><td>${conn(l.a)}</td><td class="n">${l.a.n * l.a.m}</td><td class="n">${nf(l.Uu / 1e3, 2)} kV <span class="${l.rU > 1 ? "bad" : ""}">(${pct(l.rU)})</span></td><td class="n">${nf(l.Iu, 2)} A <span class="${l.rI > 1 ? "bad" : ""}">(${l.rI ? pct(l.rI) : "—"})</span></td></tr>`)).join("");
+        : `<tr><td>${l.k === "L" ? (/prigušnic/i.test(l.a.x.name) ? "" : "Prigušnica ") : /kondenzator/i.test(l.a.x.name) ? "" : "Kondenzator "}${esc(l.a.x.name)}</td><td>${conn(l.a)}${pnTxt(l.a, " · ")}</td><td class="n">${l.a.n * l.a.m}</td><td class="n">${nf(l.Uu / 1e3, 2)} kV <span class="${l.rU > 1 ? "bad" : ""}">(${pct(l.rU)})</span></td><td class="n">${nf(l.Iu, 2)} A <span class="${l.rI > 1 ? "bad" : ""}">(${l.rI ? pct(l.rI) : "—"})</span></td></tr>`)).join("");
       const ch = Math.abs(r.net) < 0.02 * r.S ? "praktički potpuno kompenzirano" : r.net > 0 ? "izvor vidi kapacitivno opterećenje" : "izvor vidi induktivno opterećenje";
       const extra = (r.tc ? `<p class="hint">Na sekundaru transformatora ${nf(r.Us, 0)} V i ${nf(r.Is, 2)} A; izvor daje ${nf(r.Up, 0)} V i ${nf(r.Ip, 2)} A.</p>` : "")
         + (r.mode === "ser" ? `<p class="hint">Napon na prigušnicama ${nf(r.Ub / 1e3, 2)} kV, struja kroz krug ${nf(r.I, 2)} A. Rezonantna frekvencija ${nf(1 / (2 * Math.PI * Math.sqrt(r.Ct / (r.B * R.c.w))), 2)} Hz.</p>` : "");
@@ -418,6 +482,8 @@ window.KompModul = function (U) {
         <div class="tablewrap fig">${schem(r, R)}</div>${meters}
         <p class="hint">Rezerva ${nf(num(V("mg").value), 0)} % je uračunata u postotke. Gubici prigušnica ≈ ${nf(r.P / 1e3, 2)} kW; ${ch}. Dodatni kapacitet ${nf(r.Ca * 1e6, 3)} µF.</p>${extra}
         <div class="tablewrap"><table style="margin-top:12px"><thead><tr><th>Element</th><th>Spoj</th><th>Kom</th><th>U po komadu (od nazivnog)</th><th>I po komadu (od nazivne)</th></tr></thead><tbody>${rows || '<tr><td colspan="5">Bez kompenzacije</td></tr>'}</tbody></table></div>
+        ${reactorTable(r, R)}
+        ${nb ? `<p class="hint">Zauzeto i izostavljeno iz proračuna: ${nb} kom (vidi „Zauzeta oprema”).</p>` : ""}
         ${proj ? `<div class="kpup"><button type="button" id="kpup">➕ Upiši ovu varijantu u opremu projekta ${h(proj.name)}</button>
           <p class="hint">Oprema iz kalkulatora (izvori, prigušnice, trafoi, kondenzatori) u projektu se zamjenjuje ovom varijantom; prostor i ostala oprema ostaju. Izračun se sprema uz projekt.</p></div>`
           : `<p class="hint" style="margin-top:12px">Za upis u plan otvorite kalkulator sa stranice projekta ili kondenzatora.</p>`}`;
@@ -425,7 +491,67 @@ window.KompModul = function (U) {
       $("#kpcnt").textContent = `Provjereno ${R.n.toLocaleString("hr-HR")} kombinacija${R.cut ? " (popis je skraćen zbog veličine)" : ""}. Kliknite red za prikaz.`;
       const up = $("#kpup"); if (up) up.onclick = () => upisi(r, R).catch(showError);
     };
-    const sched = () => { clearTimeout(tm); tm = setTimeout(() => { pick = 0; last = solve(S, inp()); show(); }, 250); };
+    const run = () => { applyBusy(); last = solve(S, inp()); };
+    const sched = () => { clearTimeout(tm); tm = setTimeout(() => { pick = 0; run(); show(); }, 250); };
+
+    // ---- zauzeta oprema: klik na komad
+    const BG = [["sources", "Izvori"], ["reactors", "Prigušnice"], ["transformers", "Međutransformatori"], ["caps", "Kondenzatori za dotjerivanje"]];
+    const nBusy = () => allEq().reduce((s, x) => s + busyOf(x).length, 0);
+    function renderBusy() {
+      const capsOpen = !!($("#kpbzl details") || {}).open;
+      const item = (x) => {
+        const b = new Set(busyOf(x)), q = qOf(x); let bt = "";
+        for (let i = 1; i <= q; i++) bt += `<button type="button" class="kb${b.has(i) ? " on" : ""}" data-r="${x.id}" data-i="${i}" aria-pressed="${b.has(i)}" title="${h(x.name)} — komad ${i}: ${b.has(i) ? "zauzet" : "slobodan"}">${i}</button>`;
+        return `<div class="kbi"><div class="kbn">${h(x.name)} <span class="muted small">· slobodno ${q - b.size}/${q}</span></div><div class="kbs">${bt}</div></div>`;
+      };
+      $("#kpbzl").innerHTML = BG.map(([k, t]) => {
+        const L = base[k]; if (!L.length) return "";
+        const n = L.reduce((s, x) => s + busyOf(x).length, 0), inner = L.map(item).join("");
+        return k === "caps" ? `<details${capsOpen || n ? " open" : ""}><summary class="kbh">${t} (${L.length})${n ? ` · zauzeto ${n}` : ""}</summary>${inner}</details>` : `<div class="kbh">${t}${n ? ` <span class="muted small">· zauzeto ${n}</span>` : ""}</div>${inner}`;
+      }).join("") || '<p class="hint">Na popisu nema opreme za kompenzaciju.</p>';
+      const n = nBusy(); $("#kpbzn").textContent = n ? `· zauzeto ${n} kom` : "· sve slobodno";
+      // u izborniku izvora i transformatora označi zauzete
+      const lab = (x) => { const q = qOf(x), f = q - busyOf(x).length; return x.name + (f === 0 ? " — zauzet" : f < q ? ` — slobodno ${f}/${q}` : ""); };
+      base.sources.forEach((x, i) => { const o = V("src").options[i]; if (o) o.textContent = lab(x); });
+      base.transformers.forEach((x, i) => { const o = V("trf").options[i + 2]; if (o) o.textContent = lab(x); });
+    }
+    $("#kpbzl").addEventListener("click", (e) => {
+      const b = e.target.closest("button.kb"); if (!b) return;
+      const id = b.dataset.r, i = +b.dataset.i, s = new Set(busy[id] || []);
+      if (s.has(i)) s.delete(i); else s.add(i);
+      busy[id] = [...s].sort((p, q) => p - q);
+      saveBusy(); $("#kpbzp").textContent = ""; renderBusy(); sched();
+    });
+    $("#kpbzclr").onclick = () => { busy = {}; saveBusy(); $("#kpbzp").textContent = ""; renderBusy(); sched(); };
+    // prema planu: komadi koje drugi aktivni projekti (Nije započet / U ispitivanju) trebaju u odabranom razdoblju
+    $("#kpbzplan").onclick = async () => {
+      const f = $("#kpf").elements, a = f.bz_od.value, b = f.bz_do.value || a, msg = $("#kpbzp");
+      if (!a) { msg.textContent = "Upišite razdoblje ispitivanja (barem datum od)."; return; }
+      if (b < a) { msg.textContent = "Datum do je prije datuma od."; return; }
+      const btn = $("#kpbzplan"); btn.disabled = true;
+      try {
+        const [projects, needs] = await Promise.all([API.projects(), API.needs()]);
+        const pE = (p) => p.planned_end || p.planned_start;
+        const live = (p) => p.planned_start && !p.invoiced && !p.report_sent && !p.closed && !p.tests_done && !(+p.n > 0 && +p.n_zav === +p.n);
+        const others = projects.filter((p) => (!proj || p.id !== proj.id) && live(p) && p.planned_start <= b && pE(p) >= a);
+        const days = []; for (let d = a; d <= b && days.length < 400; d = addDays(d, 1)) days.push(d);
+        const nb = {}, txt = [];
+        for (const x of allEq()) {
+          const us = needs.filter((n) => n.resource_id === x.id).map((n) => ({ qty: n.qty, p: others.find((p) => p.id === n.project_id) })).filter((o) => o.p);
+          if (!us.length) continue;
+          let mx = 0;
+          for (const d of days) mx = Math.max(mx, us.filter((o) => o.p.planned_start <= d && pE(o.p) >= d).reduce((s, o) => s + o.qty, 0));
+          if (!mx) continue;
+          const q = qOf(x); nb[x.id] = Array.from({ length: Math.min(mx, q) }, (_, i) => i + 1);
+          txt.push(`${x.name}: ${Math.min(mx, q)}/${q}${mx > q ? ` (traži se ${mx} — preklapanje)` : ""} — ${[...new Set(us.map((o) => o.p.name))].join(", ")}`);
+        }
+        busy = nb; saveBusy(); renderBusy(); sched();
+        msg.innerHTML = `Prema planu ${h(fmtD(a))}${b !== a ? " – " + h(fmtD(b)) : ""}: ` + (txt.length ? `${txt.map(h).join("; ")}. Ručne oznake su zamijenjene; dodatno zauzete komade kliknite.` : "nijedan drugi projekt u tom razdoblju ne treba opremu za kompenzaciju. Ručne oznake su obrisane.");
+        $("#kpbz").open = true;
+      } catch (err) { msg.textContent = err.message || String(err); }
+      btn.disabled = false;
+    };
+    renderBusy();
     $("#kpalt").addEventListener("click", (e) => { const tr = e.target.closest("tr[data-p]"); if (tr) { pick = +tr.dataset.p; show(); } });
     $("#kpalt").addEventListener("keydown", (e) => { if (e.key === "Enter") { const tr = e.target.closest("tr[data-p]"); if (tr) { pick = +tr.dataset.p; show(); } } });
     $("#kpf").addEventListener("submit", (e) => e.preventDefault());
@@ -435,7 +561,7 @@ window.KompModul = function (U) {
       uth(); sched();
     });
     $("#kp_qc").addEventListener("click", () => { const q = num(V("qn").value), u = num(V("un").value), f = num(V("fn").value); if (q && u && f) { V("c").value = nf(q * 1e3 / (2 * Math.PI * f * (u * 1e3) ** 2) * 1e6, 4); sched(); } });
-    uth(); last = solve(S, inp()); show();
+    uth(); run(); show();
 
     // upis odabrane varijante u opremu projekta
     async function upisi(r, R) {
